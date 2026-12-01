@@ -502,7 +502,7 @@ export const LEVELS: LevelDef[] = [
       { key: 'SS1_RUN', meaning: 'Selector contact closed in RUN (open in JOG). The X in the little table marks the closed position.' },
       { key: 'SS1_JOG', meaning: 'Selector contact closed in JOG (open in RUN).' },
     ],
-    watchOut: 'A contact closed in JOG would seal M in during jog and do nothing in run. That is backwards.',
+    watchOut: 'A contact closed in JOG would seal M in during JOG, and in RUN the motor would only run while START is held. That is backwards.',
     requirements: [
       'In RUN, START seals M in.',
       'In JOG, M runs only while START is held.',
