@@ -64,6 +64,7 @@ svg.print .sym { color: var(--ink); }
 svg.print .sym.live { color: var(--live); }
 svg.print .sym path, svg.print .sym circle.term { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 svg.print .sym circle.term { fill: var(--paper); stroke-width: 2; }
+svg.print .sym .floatball { fill: #cfe3f7; stroke: currentColor; stroke-width: 2.2; }
 svg.print .sym .lever { stroke-width: 2.8; }
 svg.print .sym .coilfill { fill: var(--paper); stroke: currentColor; stroke-width: 2.4; }
 svg.print .sym .coilfill.on { fill: var(--live-fill); }
@@ -111,6 +112,7 @@ svg.print .slot.reject .hit { animation: rej 0.5s ease-out 1; }
 .cardsvg .sym { color: var(--ink); }
 .cardsvg .sym path, .cardsvg .sym circle.term { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .cardsvg .sym circle.term { fill: #fff; stroke-width: 2; }
+.cardsvg .sym .floatball { fill: #cfe3f7; stroke: currentColor; stroke-width: 2.2; }
 .cardsvg .sym .lever { stroke-width: 2.8; }
 .cardsvg .sym .coilfill { fill: #fff; stroke: currentColor; stroke-width: 2.4; }
 .cardsvg .sym .coiltag { font-size: 18px; font-weight: 700; fill: var(--ink); }

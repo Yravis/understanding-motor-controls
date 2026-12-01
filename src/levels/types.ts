@@ -1,7 +1,10 @@
-import type { Node, OutputId, PbId, Rung, SlotDef } from '../engine/types';
+import type { Node, OutputId, RungItem, SlotDef } from '../engine/types';
 
 export interface Step {
-  /** 'press PB1' | 'release PB1' | 'trip' | 'reset' | 'power off' | 'power on' | 'ss JOG' | 'ss RUN' | 'wait' */
+  /**
+   * 'press PB1' | 'release PB1' | 'trip' | 'reset' (OL) | 'trip OL2' | 'reset OL2' | 'power off' | 'power on'
+   * | 'ss JOG' | 'ss RUN' | 'estop push' | 'estop pull' | 'hoa HAND|OFF|AUTO' | 'level HIGH|LOW' | 'wait' | 'wait 6'
+   */
   a: string;
   expect?: Partial<Record<OutputId, boolean>> & { chatter?: boolean };
   /** completes "Expected M ..." e.g. "to stay energized (sealed in)" */
@@ -25,11 +28,23 @@ export interface LevelDef {
   symptom?: string;
   requirements: string[];
   task: string;
-  rungs: Rung[];
+  /** rungs top to bottom; a Group shares lines across several rungs */
+  rungs: RungItem[];
+  /** on-delay timer preset in seconds (default 5) */
+  timerPreset?: number;
   slots: SlotDef[];
   /** instance ids in the parts bin at the start */
   bin: string[];
-  devices: { pbs: PbId[]; ol: boolean; ss: boolean };
+  devices: {
+    pbs: string[];
+    /** overload relay ids present on the I/O panel: 'OL', 'OL1', 'OL2' */
+    ols: string[];
+    ss: boolean;
+    estop?: boolean;
+    hoa?: boolean;
+    float?: boolean;
+    timer?: boolean;
+  };
   tests: TestDef[];
   /** observed-behaviour check for practice symptoms (run on the faulted starting circuit) */
   symptomCheck?: TestDef;

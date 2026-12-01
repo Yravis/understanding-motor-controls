@@ -1,6 +1,6 @@
 import { card } from '../engine/cards';
 import { contactClosed, type Circuit } from '../engine/circuit';
-import type { Inputs, Node, Rung } from '../engine/types';
+import { isGroup, type Group, type Inputs, type Node, type Rung } from '../engine/types';
 import type { LevelDef } from '../levels/types';
 import { CELL_W, symbolSVG } from './symbols';
 import type { CoilState } from '../engine/circuit';
@@ -62,7 +62,10 @@ export function renderDiagram(o: RenderOpts): Rendered {
   };
 
   const rungItems = (r: Rung): Node[] => [...r.cond, { slot: r.load }, ...r.post];
-  const widths = o.level.rungs.map((r) => GAP + seriesW(rungItems(r)) + GAP);
+  const groupBranchW = (g: Group) => Math.max(...g.rungs.map((r) => seriesW(rungItems(r))));
+  const groupW = (g: Group) =>
+    GAP + (g.pre.length ? seriesW(g.pre) + GAP : 0) + 2 * PADIN + groupBranchW(g) + (g.post.length ? GAP + seriesW(g.post) : 0) + GAP;
+  const widths = o.level.rungs.map((r) => (isGroup(r) ? groupW(r) : GAP + seriesW(rungItems(r)) + GAP));
   const chainW = Math.max(...widths);
   const xR = LM + chainW;
   const totalW = xR + 30;
@@ -99,7 +102,7 @@ export function renderDiagram(o: RenderOpts): Rendered {
     } else {
       const spec = card(key);
       const out = spec.src.type === 'coil' ? o.outputs[spec.src.coil] : spec.src.type === 'light' ? o.outputs[spec.src.light] : false;
-      const ssClosed = spec.src.type === 'ss' ? contactClosed(spec, o.inp, o.coils) : undefined;
+      const ssClosed = spec.src.type === 'ss' || spec.src.type === 'hoa' ? contactClosed(spec, o.inp, o.coils) : undefined;
       inner =
         (mov ? `<rect x="0" y="-46" width="${CELL_W}" height="110" rx="6" class="cardbg"/>` : '') +
         symbolSVG(spec, { lit: on, energized: out, ssClosed });
@@ -181,8 +184,8 @@ export function renderDiagram(o: RenderOpts): Rendered {
 
   // ----- rungs -----
   let y0 = TOP;
-  const rungInfo: { y: number; h: number }[] = [];
-  o.level.rungs.forEach((r, ri) => {
+  let rungNo = 0;
+  const plainRung = (r: Rung) => {
     const items = rungItems(r);
     const rows = seriesRows(items);
     const h = rows * ROWH;
@@ -201,11 +204,76 @@ export function renderDiagram(o: RenderOpts): Rendered {
     series(items, xStart, cy, o.inp.power, true, nums);
     line(xStart + w, cy, xR, cy, on);
     dot(xR, cy, on);
-    // rung number
-    text.push(`<text x="${LM - 50}" y="${f(cy + 4)}" class="rungno" text-anchor="middle">${ri + 1}</text>`);
-    rungInfo.push({ y: y0, h });
+    text.push(`<text x="${LM - 50}" y="${f(cy + 4)}" class="rungno" text-anchor="middle">${++rungNo}</text>`);
     y0 += h + RUNG_GAP;
-  });
+  };
+
+  /**
+   * A group: shared devices drawn once on the first row; a vertical line with junction dots drops to
+   * each branch row; the branches rejoin before the shared post device, then on to L2.
+   */
+  const groupRungs = (g: Group) => {
+    const cy0 = y0 + 52;
+    const lists = g.rungs.map(rungItems);
+    const ys: number[] = [];
+    let off = 0;
+    for (const l of lists) {
+      ys.push(cy0 + off * ROWH);
+      off += seriesRows(l);
+    }
+    const power = o.inp.power;
+    const preOk = g.pre.every(closedNode);
+    const postOk = g.post.every(closedNode);
+    const brOk = lists.map((l) => l.every(closedNode));
+    const bOn = brOk.map((ok) => power && preOk && ok && postOk);
+    const anyOn = bOn.some(Boolean);
+    const xEnd = xR - GAP;
+    const postW = g.post.length ? seriesW(g.post) : 0;
+    const j2 = xEnd - (g.post.length ? postW + GAP : 0);
+    const j1 = j2 - (2 * PADIN + groupBranchW(g));
+    const preW = g.pre.length ? seriesW(g.pre) : 0;
+    const preX = j1 - (g.pre.length ? GAP + preW : 0);
+    // L1 -> shared pre devices -> junction 1
+    const preNums: (number | undefined)[] = [1, ...g.pre.slice(1).map(() => nextNum++)];
+    line(LM, cy0, preX, cy0, anyOn);
+    dot(LM, cy0, anyOn);
+    if (g.pre.length) {
+      num(preX - GAP / 2, cy0, 1, anyOn);
+      series(g.pre, preX, cy0, power, brOk.some(Boolean) && postOk, preNums);
+      line(preX + preW, cy0, j1, cy0, anyOn);
+    }
+    // branches
+    lists.forEach((l, i) => {
+      const w = seriesW(l);
+      const xb = j2 - PADIN - w;
+      const on = bOn[i];
+      line(j1, ys[i], xb, ys[i], on);
+      series(l, xb, ys[i], power && preOk, postOk, [undefined, ...l.slice(1).map(() => nextNum++)]);
+      line(xb + w, ys[i], j2, ys[i], on);
+      if (i > 0) {
+        const below = bOn.slice(i).some(Boolean);
+        line(j1, ys[i - 1], j1, ys[i], below);
+        line(j2, ys[i - 1], j2, ys[i], below);
+      }
+      dot(j1, ys[i], i === 0 ? anyOn : bOn.slice(i).some(Boolean));
+      dot(j2, ys[i], i === 0 ? anyOn : bOn.slice(i).some(Boolean));
+      text.push(`<text x="${LM - 50}" y="${f(ys[i] + 4)}" class="rungno" text-anchor="middle">${++rungNo}</text>`);
+    });
+    // junction 2 -> shared post devices -> L2
+    if (g.post.length) {
+      num(j2 + GAP / 2, cy0, nextNum++, anyOn);
+      line(j2, cy0, j2 + GAP, cy0, anyOn);
+      series(g.post, j2 + GAP, cy0, power && preOk && brOk.some(Boolean), true, [undefined, ...g.post.slice(1).map(() => nextNum++)]);
+      line(j2 + GAP + postW, cy0, xR, cy0, anyOn);
+    } else line(j2, cy0, xR, cy0, anyOn);
+    dot(xR, cy0, anyOn);
+    y0 += off * ROWH + RUNG_GAP;
+  };
+
+  for (const item of o.level.rungs) {
+    if (isGroup(item)) groupRungs(item);
+    else plainRung(item);
+  }
 
   const height = y0 + 18;
   // rails

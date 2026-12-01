@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CARDS, card, specKey } from '../engine/cards';
 import { Sim } from '../engine/sim';
 import { circuitOf, parseAction, refFill, runTest, startFill, verifyRaw } from '../engine/verify';
-import type { SlotFill } from '../engine/types';
+import { isGroup, type Rung, type SlotFill } from '../engine/types';
 import { LEVELS, levelById } from './levels';
 import type { LevelDef, TestDef } from './types';
 
@@ -22,8 +22,9 @@ function runSymptom(l: LevelDef, t: TestDef) {
 
 describe('level structure', () => {
   it('has the 10 hand-authored levels in order', () => {
-    expect(LEVELS.map((l) => l.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    expect(LEVELS.filter((l) => l.kind === 'practice').map((l) => l.id)).toEqual([5, 7, 10]);
+    const first = LEVELS.slice(0, 10);
+    expect(first.map((l) => l.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(first.filter((l) => l.kind === 'practice').map((l) => l.id)).toEqual([5, 7, 10]);
   });
 
   it.each(LEVELS)('L$id: concept levels have a lesson, practice levels do not', (l) => {
@@ -41,10 +42,17 @@ describe('level structure', () => {
   it.each(LEVELS)('L$id: slot ids are used exactly once and cards exist', (l) => {
     const used: string[] = [];
     const walk = (n: any) => ('slot' in n ? used.push(n.slot) : n.par.forEach((b: any[]) => b.forEach(walk)));
-    for (const r of l.rungs) {
+    const walkRung = (r: Rung) => {
       r.cond.forEach(walk);
       used.push(r.load);
       r.post.forEach(walk);
+    };
+    for (const it of l.rungs) {
+      if (isGroup(it)) {
+        it.pre.forEach(walk);
+        it.rungs.forEach(walkRung);
+        it.post.forEach(walk);
+      } else walkRung(it);
     }
     expect([...used].sort()).toEqual(l.slots.map((x) => x.id).sort());
     for (const sl of l.slots) {

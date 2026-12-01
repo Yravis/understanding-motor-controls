@@ -1,93 +1,17 @@
-import { CARDS } from '../engine/cards';
-import type { Node, Rung, SlotDef } from '../engine/types';
-import type { LevelDef, Step, TestDef } from './types';
-
-// ---------- small authoring helpers ----------
-const s = (id: string): Node => ({ slot: id });
-const par = (...branches: Node[][]): Node => ({ par: branches });
-
-const lock = (id: string, ref: string, label: string): SlotDef => ({
-  id,
-  ref,
-  locked: true,
-  label,
-  role: CARDS[ref].role,
-});
-const empty = (id: string, ref: string, label: string): SlotDef => ({
-  id,
-  ref,
-  label,
-  role: CARDS[ref].role,
-});
-const plant = (id: string, ref: string, start: string, label: string): SlotDef => ({
-  id,
-  ref,
-  start,
-  label,
-  role: CARDS[ref].role,
-});
-
-type Exp = NonNullable<Step['expect']>;
-const st = (a: string, expect?: Exp, why?: string): Step => ({ a, expect, why });
-const test = (name: string, ...steps: Step[]): TestDef => ({ name, steps });
-
-const REST = (exp: Exp = { M: false }) =>
-  test('At rest', st('wait', exp, 'to be de-energized with nothing pressed'));
-
-// ---------- reusable tests ----------
-const sealTests: TestDef[] = [
-  test(
-    'Seal-in',
-    st('press PB1', { M: true }, 'to energize while START is held'),
-    st('release PB1', { M: true }, 'to stay energized (sealed in)'),
-    st('press PB2', { M: false }, 'to drop out when STOP is pressed'),
-    st('release PB2', { M: false }, 'to stay off until START is pressed again'),
-  ),
-  test(
-    'STOP beats START',
-    st('press PB1', { M: true }),
-    st('press PB2', { M: false }, 'to drop out when STOP is pressed with START still held'),
-    st('release PB1', { M: false }, 'to stay off'),
-    st('release PB2', { M: false }, 'to stay off until START is pressed again'),
-  ),
-  test(
-    'Low-voltage protection',
-    st('press PB1', { M: true }),
-    st('release PB1', { M: true }, 'to stay energized (sealed in)'),
-    st('power off', { M: false }, 'to drop out when control power is lost'),
-    st('power on', { M: false }, 'to stay off when power returns (it must not restart by itself)'),
-    st('press PB1', { M: true }, 'to start again from START'),
-  ),
-];
-
-const olTests: TestDef[] = [
-  test(
-    'Overload trips a running motor',
-    st('press PB1', { M: true }),
-    st('release PB1', { M: true }, 'to stay energized (sealed in)'),
-    st('trip', { M: false }, 'to drop out when the overload trips'),
-    st('press PB1', { M: false }, 'to stay off while the overload is tripped'),
-    st('release PB1', { M: false }, 'to stay off'),
-    st('reset', { M: false }, 'to stay off after the overload is reset (START must be pressed)'),
-    st('press PB1', { M: true }, 'to start again after reset'),
-    st('release PB1', { M: true }, 'to stay energized (sealed in)'),
-  ),
-  test(
-    'Tripped overload blocks a start',
-    st('trip'),
-    st('press PB1', { M: false }, 'to stay off with the overload tripped'),
-  ),
-];
+import type { Rung } from '../engine/types';
+import type { LevelDef } from './types';
+import { NEW_LEVELS } from './levels11';
+import { REST, empty, lock, olTests, par, plant, s, sealTests, st, test } from './helpers';
 
 // ---------- the shared three-wire motor rung (WO#4 onward) ----------
-const motorRung = (): Rung => ({
+export const motorRung = (): Rung => ({
   cond: [s('stop'), par([s('start')], [s('hold')])],
   load: 'm',
   post: [s('ol')],
 });
-const runLightRung = (): Rung => ({ cond: [s('aux')], load: 'pl1', post: [] });
+export const runLightRung = (): Rung => ({ cond: [s('aux')], load: 'pl1', post: [] });
 
-export const LEVELS: LevelDef[] = [
+const BASE_LEVELS: LevelDef[] = [
   // ======================= 1 =======================
   {
     id: 1,
@@ -108,7 +32,7 @@ export const LEVELS: LevelDef[] = [
     rungs: [{ cond: [s('start')], load: 'm', post: [] }],
     slots: [empty('start', 'PB1_START_NO', 'START pushbutton'), lock('m', 'COIL_M', 'M coil')],
     bin: ['PB1_START_NC', 'PB1_START_NO'],
-    devices: { pbs: ['PB1'], ol: false, ss: false },
+    devices: { pbs: ['PB1'], ols: [], ss: false },
     tests: [
       REST(),
       test(
@@ -147,7 +71,7 @@ export const LEVELS: LevelDef[] = [
       lock('m', 'COIL_M', 'M coil'),
     ],
     bin: ['PB2_STOP_NC', 'PB1_START_NC'],
-    devices: { pbs: ['PB1', 'PB2'], ol: false, ss: false },
+    devices: { pbs: ['PB1', 'PB2'], ols: [], ss: false },
     tests: [
       REST(),
       test(
@@ -198,7 +122,7 @@ export const LEVELS: LevelDef[] = [
       lock('m', 'COIL_M', 'M coil'),
     ],
     bin: ['M_NC', 'PB1_START_NO#2', 'M_NO', 'PB2_STOP_NC#2'],
-    devices: { pbs: ['PB1', 'PB2'], ol: false, ss: false },
+    devices: { pbs: ['PB1', 'PB2'], ols: [], ss: false },
     tests: [REST(), ...sealTests],
     takeaway: 'An M auxiliary contact (13-14) in parallel with START seals M in. Three-wire control also drops out on power loss and will not restart by itself.',
     hints: [
@@ -237,7 +161,7 @@ export const LEVELS: LevelDef[] = [
       empty('ol', 'OL_NC', 'overload contact'),
     ],
     bin: ['OL_NO', 'M_NC', 'OL_NC'],
-    devices: { pbs: ['PB1', 'PB2'], ol: true, ss: false },
+    devices: { pbs: ['PB1', 'PB2'], ols: ['OL'], ss: false },
     tests: [REST(), ...sealTests, ...olTests],
     takeaway: 'The OL contact (95-96) is NC and sits in series with the coil. A trip opens it, and it stays open until the relay is reset.',
     hints: [
@@ -269,7 +193,7 @@ export const LEVELS: LevelDef[] = [
       lock('ol', 'OL_NC', 'overload contact'),
     ],
     bin: ['PB2_STOP_NC', 'M_NO', 'OL_NO', 'PB1_START_NC'],
-    devices: { pbs: ['PB1', 'PB2'], ol: true, ss: false },
+    devices: { pbs: ['PB1', 'PB2'], ols: ['OL'], ss: false },
     tests: [REST(), ...sealTests, ...olTests],
     symptomCheck: {
       name: 'Reported symptom',
@@ -314,7 +238,7 @@ export const LEVELS: LevelDef[] = [
       empty('pl1', 'PL1_RUN', 'rung 2 lamp'),
     ],
     bin: ['M_NC', 'COIL_CR', 'PL1_RUN', 'M_NO', 'OL_NO'],
-    devices: { pbs: ['PB1', 'PB2'], ol: true, ss: false },
+    devices: { pbs: ['PB1', 'PB2'], ols: ['OL'], ss: false },
     tests: [
       REST({ M: false, PL1: false }),
       test(
@@ -375,7 +299,7 @@ export const LEVELS: LevelDef[] = [
       lock('pl2', 'PL2_STOPPED', 'STOPPED lamp'),
     ],
     bin: ['M_NO', 'M_NC', 'OL_NO'],
-    devices: { pbs: ['PB1', 'PB2'], ol: true, ss: false },
+    devices: { pbs: ['PB1', 'PB2'], ols: ['OL'], ss: false },
     tests: [
       REST({ M: false, PL1: false, PL2: true }),
       test(
@@ -450,7 +374,7 @@ export const LEVELS: LevelDef[] = [
       lock('pl1', 'PL1_RUN', 'RUN lamp'),
     ],
     bin: ['PB3_START2_NC', 'PB3_START2_NO', 'PB4_STOP2_NO'],
-    devices: { pbs: ['PB1', 'PB2', 'PB3', 'PB4'], ol: true, ss: false },
+    devices: { pbs: ['PB1', 'PB2', 'PB3', 'PB4'], ols: ['OL'], ss: false },
     tests: [
       REST({ M: false, PL1: false }),
       test(
@@ -528,7 +452,7 @@ export const LEVELS: LevelDef[] = [
       lock('pl1', 'PL1_RUN', 'RUN lamp'),
     ],
     bin: ['SS1_JOG', 'M_NC', 'SS1_RUN', 'PB1_START_NO#2'],
-    devices: { pbs: ['PB1', 'PB2'], ol: true, ss: true },
+    devices: { pbs: ['PB1', 'PB2'], ols: ['OL'], ss: true },
     tests: [
       REST({ M: false, PL1: false }),
       test(
@@ -603,7 +527,7 @@ export const LEVELS: LevelDef[] = [
       lock('pl1', 'PL1_RUN', 'RUN lamp'),
     ],
     bin: ['OL_NC', 'SS1_RUN', 'M_NO', 'PB3_START2_NC', 'COIL_CR'],
-    devices: { pbs: ['PB1', 'PB2', 'PB3', 'PB4'], ol: true, ss: true },
+    devices: { pbs: ['PB1', 'PB2', 'PB3', 'PB4'], ols: ['OL'], ss: true },
     tests: [
       REST({ M: false, PL1: false }),
       test(
@@ -659,6 +583,8 @@ export const LEVELS: LevelDef[] = [
     ],
   },
 ];
+
+export const LEVELS: LevelDef[] = [...BASE_LEVELS, ...NEW_LEVELS];
 
 export function levelById(id: number): LevelDef {
   const l = LEVELS.find((x) => x.id === id);
