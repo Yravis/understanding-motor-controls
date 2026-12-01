@@ -64,8 +64,8 @@ add({ key: 'PL2_STOPPED', role: 'load', src: { type: 'light', light: 'PL2' }, sy
 function auxPair(coil: CoilId, what: string, cr = false) {
   const lead = cr ? `Contact of control relay ${coil}` : `Auxiliary contact on ${what} ${coil}`;
   const nt = cr ? '' : ', terminals ';
-  add({ key: `${coil}_NO`, role: 'contact', src: { type: 'aux', coil, form: 'NO' }, sym: 'contactNO', tag: coil, desc: cr ? 'CONTACT' : 'AUX', sub: cr ? 'NO' : '13-14', name: cr ? `${coil} contact (NO)` : `${coil} auxiliary contact 13-14 (NO)`, tip: `${lead}${nt}${cr ? '' : '13-14'}, normally open (NO). Open while the ${coil} coil is de-energized; closes when ${coil} pulls in.` });
-  add({ key: `${coil}_NC`, role: 'contact', src: { type: 'aux', coil, form: 'NC' }, sym: 'contactNC', tag: coil, desc: cr ? 'CONTACT' : 'AUX', sub: cr ? 'NC' : '21-22', name: cr ? `${coil} contact (NC)` : `${coil} auxiliary contact 21-22 (NC)`, tip: `${lead}${nt}${cr ? '' : '21-22'}, normally closed (NC). Closed while the ${coil} coil is de-energized; opens when ${coil} pulls in.` });
+  add({ key: `${coil}_NO`, role: 'contact', src: { type: 'aux', coil, form: 'NO' }, sym: 'contactNO', tag: coil, desc: cr ? 'CONTACT' : 'AUX', sub: cr ? 'NO' : '13-14', name: cr ? `${coil} contact (NO)` : `${coil} auxiliary contact 13-14 (NO)`, tip: `${lead}${nt}${cr ? '' : '13-14'}, normally open (NO). Open while ${coil} is de-energized; closes when ${coil} pulls in.` });
+  add({ key: `${coil}_NC`, role: 'contact', src: { type: 'aux', coil, form: 'NC' }, sym: 'contactNC', tag: coil, desc: cr ? 'CONTACT' : 'AUX', sub: cr ? 'NC' : '21-22', name: cr ? `${coil} contact (NC)` : `${coil} auxiliary contact 21-22 (NC)`, tip: `${lead}${nt}${cr ? '' : '21-22'}, normally closed (NC). Closed while ${coil} is de-energized; opens when ${coil} pulls in.` });
 }
 auxPair('CR', 'control relay', true);
 auxPair('F', 'reversing starter');

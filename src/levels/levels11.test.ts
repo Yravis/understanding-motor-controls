@@ -48,6 +48,13 @@ describe('WO11-WO22 structure', () => {
   });
 });
 
+describe('card instances', () => {
+  it.each(LEVELS)('L$id: every card instance id in the bin and planted in slots is unique', (l) => {
+    const ids = [...l.bin, ...l.slots.filter((x) => !x.locked && x.start).map((x) => x.start!)];
+    expect(new Set(ids).size, ids.join(',')).toBe(ids.length);
+  });
+});
+
 describe('sequential settling agrees with the old simultaneous rule on WO1-WO10', () => {
   it.each(LEVELS.filter((l) => l.id <= 10))('L$id: same coils and chatter flag on random sequences (reference, faulted, and wrong cards)', (l) => {
     const fills: SlotFill[] = [refFill(l), startFill(l)];

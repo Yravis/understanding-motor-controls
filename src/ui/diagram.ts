@@ -7,7 +7,9 @@ import type { CoilState } from '../engine/circuit';
 
 const GAP = 40; // wire length between elements
 const PADIN = 20; // wire inside a parallel group before/after the branch contents
-const ROWH = 116; // vertical pitch per row
+const ROWH_BASE = 116; // vertical pitch per row
+const ROWH_TIGHT = 102; // used when the print has 6+ rows so it can stay readable
+let ROWH = ROWH_BASE;
 const LM = 66; // left rail x
 const TOP = 46; // room for rail labels
 const RUNG_GAP = 4;
@@ -50,6 +52,15 @@ function seriesRows(list: Node[]): number {
 const f = (n: number) => +n.toFixed(1);
 
 export function renderDiagram(o: RenderOpts): Rendered {
+  {
+    const rowsOf = (items: Node[]) => seriesRows(items);
+    let total = 0;
+    for (const it of o.level.rungs) {
+      if (isGroup(it)) for (const r of it.rungs) total += rowsOf([...r.cond, { slot: r.load }, ...r.post]);
+      else total += rowsOf([...it.cond, { slot: it.load }, ...it.post]);
+    }
+    ROWH = total >= 6 ? ROWH_TIGHT : ROWH_BASE;
+  }
 
   const closedNode = (n: Node): boolean => {
     if ('slot' in n) {
@@ -189,7 +200,7 @@ export function renderDiagram(o: RenderOpts): Rendered {
     const items = rungItems(r);
     const rows = seriesRows(items);
     const h = rows * ROWH;
-    const cy = y0 + 52; // row-center (leave room for the tag above)
+    const cy = y0 + 52 - (ROWH_BASE - ROWH) / 2; // row-center (leave room for the tag above)
     const w = seriesW(items);
     const xStart = xR - GAP - w;
     const closedAll = items.every(closedNode);
@@ -213,7 +224,7 @@ export function renderDiagram(o: RenderOpts): Rendered {
    * each branch row; the branches rejoin before the shared post device, then on to L2.
    */
   const groupRungs = (g: Group) => {
-    const cy0 = y0 + 52;
+    const cy0 = y0 + 52 - (ROWH_BASE - ROWH) / 2;
     const lists = g.rungs.map(rungItems);
     const ys: number[] = [];
     let off = 0;

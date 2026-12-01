@@ -161,7 +161,7 @@ try {
       if (sel) { await page.click(sel); await page.click(`[data-slot="${slot}"]`); await sleep(40); }
     }
     // planted-card moves that need slot-to-slot drags
-    if (lv === 7) { await drag(page, '[data-slot="c_run"]', '[data-slot="c_stop"]'); }
+    // (L7: the bin cards are distinct instances now, so the two taps above already place the right contacts)
     if (lv === 8) { /* STOP2 planted in startB goes to stopA, START2 from bin to startB */
       await drag(page, '[data-slot="startB"]', '[data-slot="stopA"]');
       await page.click('#bin [data-card="PB3_START2_NO"]'); await page.click('[data-slot="startB"]'); await sleep(40);
@@ -175,7 +175,7 @@ try {
       break;
     }
     check(true, `L${lv} solves via UI`);
-    if (lv < 10) { await page.click('[data-act="next"]'); await sleep(60); } else { await page.click('[data-act="levels"]'); await sleep(80); await shot(page, '18-all-solved-levels'); }
+    if (lv < 10) { await page.click('[data-act="next"]'); await sleep(60); } else { await page.click('[data-act="close"]'); await page.click('#btn-levels'); await sleep(80); await shot(page, '18-all-solved-levels'); }
   }
   await page.close();
 } finally {

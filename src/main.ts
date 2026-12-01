@@ -126,6 +126,8 @@ function renderPrint() {
   const svg = paper.querySelector('svg') as SVGSVGElement;
   svg.style.maxWidth = `${Math.round(r.width * 1.4)}px`;
   svg.style.maxHeight = `${Math.round(r.height * 1.4)}px`;
+  // dense prints scale down only so far; below this the panel scrolls vertically instead
+  svg.style.minHeight = `${Math.round(r.height * 0.6)}px`;
   $('print-note').textContent = `${S.level.rungs.length} rung${S.level.rungs.length > 1 ? 's' : ''} · control circuit between L1 and L2`;
 }
 
@@ -242,25 +244,40 @@ function buildWO() {
 }
 
 // ---------------------------------------------------------------- I/O panel
+interface MotorRef {
+  kind: 'M' | 'M1' | 'M2' | 'FR';
+  fan: HTMLElement;
+  text: HTMLElement;
+}
 interface IORefs {
   pwr: HTMLElement;
   pbs: Record<string, HTMLElement>;
-  ol?: HTMLElement;
-  olState?: HTMLElement;
+  ols: Record<string, { btn: HTMLElement; state: HTMLElement }>;
   ss?: HTMLElement;
+  estop?: { btn: HTMLElement; pull: HTMLElement; state: HTMLElement };
+  hoa?: HTMLElement;
+  lvl?: HTMLElement;
+  timer?: HTMLElement;
   leds: Record<string, HTMLElement>;
-  fan?: HTMLElement;
+  motors: MotorRef[];
   note: HTMLElement;
   outs: string;
 }
 let IO: IORefs;
 
-const OUT_INFO: Record<OutputId, { label: string; color: string }> = {
-  M: { label: 'M coil', color: '#f59f00' },
-  CR: { label: 'CR coil', color: '#f59f00' },
-  PL1: { label: 'PL1 RUN', color: '#1f9d55' },
-  PL2: { label: 'PL2 STOPPED', color: '#d93025' },
-};
+const OUT_ORDER: OutputId[] = ['M', 'CR', 'F', 'R', 'M1', 'M2', 'TR', 'PL1', 'PL2', 'PL3', 'PL4'];
+const isCoilOut = (o: string) => !o.startsWith('PL');
+
+/** Label and colour for an output indicator, taken from the level's own load card for it. */
+function outInfo(o: OutputId): { label: string; color: string } {
+  if (isCoilOut(o)) return { label: o === 'TR' ? 'TR timer' : `${o} coil`, color: '#f59f00' };
+  for (const s of S.level.slots) {
+    if (s.role !== 'load') continue;
+    const c = card(s.ref);
+    if (c.src.type === 'light' && c.src.light === o) return { label: `${c.tag} ${c.desc}`, color: c.color ?? '#1f9d55' };
+  }
+  return { label: o, color: '#1f9d55' };
+}
 
 function shownOutputs(): OutputId[] {
   const set = new Set<OutputId>();
@@ -274,39 +291,66 @@ function shownOutputs(): OutputId[] {
       if (src.type === 'light') set.add(src.light);
     }
   }
-  return (['M', 'CR', 'PL1', 'PL2'] as OutputId[]).filter((o) => set.has(o));
+  return OUT_ORDER.filter((o) => set.has(o));
 }
+
+const MOTOR_ICON = `<svg class="fan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 12V3M12 12l7.8 4.5M12 12l-7.8 4.5" stroke-linecap="round"/></svg>`;
 
 function buildIO() {
   const L = S.level;
+  const D = L.devices;
   const outs = shownOutputs();
   let h = `<div class="io-row"><span class="io-label">Control power</span><button class="sw on" id="io-pwr" role="switch" aria-checked="true" aria-label="Control power"></button><span id="io-pwr-t" class="pwr-t">ON</span>`;
-  if (L.devices.ss)
+  if (D.ss)
     h += `<span class="io-label ss-label">SS1</span><div class="seg" id="io-ss"><button data-ss="RUN" class="on">RUN</button><button data-ss="JOG">JOG</button></div>`;
   h += `</div>`;
-  h += `<div class="io-row"><span class="io-label">Pushbuttons</span><div class="pbs">${L.devices.pbs
-    .map((p) => `<button class="io-btn" data-pb="${p}">${PB_LABEL[p]} <small>${p}</small></button>`)
-    .join('')}</div></div>`;
-  if (L.devices.ol)
-    h += `<div class="io-row"><span class="io-label">Overload</span><button class="io-btn" id="io-ol">Trip OL</button><span id="io-ol-t" class="ol-t">OK · 95-96 closed</span></div>`;
+  if (D.pbs.length)
+    h += `<div class="io-row"><span class="io-label">Pushbuttons</span><div class="pbs">${D.pbs
+      .map((p) => `<button class="io-btn" data-pb="${p}">${PB_LABEL[p]} <small>${p}</small></button>`)
+      .join('')}</div></div>`;
+  if (D.estop)
+    h += `<div class="io-row"><span class="io-label">E-stop</span><button class="io-btn estop" id="io-estop" aria-label="E-stop ES1, push to latch">E-STOP</button><button class="io-btn" id="io-pull" disabled>Pull to reset</button><span id="io-estop-t" class="ol-t">Released</span></div>`;
+  if (D.hoa)
+    h += `<div class="io-row"><span class="io-label">HOA</span><div class="seg" id="io-hoa"><button data-hoa="HAND">HAND</button><button data-hoa="OFF" class="on">OFF</button><button data-hoa="AUTO">AUTO</button></div></div>`;
+  if (D.float)
+    h += `<div class="io-row"><span class="io-label">Tank level</span><div class="seg" id="io-lvl"><button data-lvl="LOW" class="on">LOW</button><button data-lvl="HIGH">HIGH</button></div><span class="ol-t">float FS1</span></div>`;
+  if (D.ols.length === 1)
+    h += `<div class="io-row"><span class="io-label">Overload</span><button class="io-btn" data-ol="${D.ols[0]}">Trip OL</button><span data-olt="${D.ols[0]}" class="ol-t">OK · 95-96 closed</span></div>`;
+  else if (D.ols.length > 1)
+    h += `<div class="io-row"><span class="io-label">Overloads</span>${D.ols
+      .map((id) => `<span class="olpair"><button class="io-btn" data-ol="${id}">Trip ${id}</button><span data-olt="${id}" class="ol-t">OK</span></span>`)
+      .join('')}</div>`;
+  if (D.timer) h += `<div class="io-row"><span class="io-label">Timer</span><span id="io-timer" class="timer-t">TR idle</span></div>`;
+  const motors: { kind: MotorRef['kind']; id: string }[] = [];
+  if (outs.includes('M')) motors.push({ kind: 'M', id: 'io-m-M' });
+  if (outs.includes('M1')) motors.push({ kind: 'M1', id: 'io-m-M1' });
+  if (outs.includes('M2')) motors.push({ kind: 'M2', id: 'io-m-M2' });
+  if (outs.includes('F') || outs.includes('R')) motors.push({ kind: 'FR', id: 'io-m-FR' });
   h += `<div class="io-row"><span class="io-label">Outputs</span><div class="outs">${outs
-    .map((o) => `<div class="out"><span class="led" data-led="${o}" style="--c:${OUT_INFO[o].color}"></span>${OUT_INFO[o].label}</div>`)
-    .join('')}${
-    outs.includes('M')
-      ? `<div class="out motor"><svg class="fan" id="io-fan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 12V3M12 12l7.8 4.5M12 12l-7.8 4.5" stroke-linecap="round"/></svg><span id="io-motor">Motor M1 stopped</span></div>`
-      : ''
-  }</div></div>`;
+    .map((o) => `<div class="out"><span class="led" data-led="${o}" style="--c:${outInfo(o).color}"></span>${outInfo(o).label}</div>`)
+    .join('')}${motors
+    .map((m) => `<div class="out motor" id="${m.id}">${MOTOR_ICON}<span data-motor>Motor stopped</span></div>`)
+    .join('')}</div></div>`;
   h += `<div class="ionote" id="io-note"></div>`;
   const io = $('io');
   io.innerHTML = h;
+  const q = <T extends HTMLElement = HTMLElement>(sel: string) => io.querySelector<T>(sel) ?? undefined;
   IO = {
     pwr: $('io-pwr'),
     pbs: Object.fromEntries([...io.querySelectorAll<HTMLElement>('[data-pb]')].map((b) => [b.dataset.pb!, b])),
-    ol: document.getElementById('io-ol') ?? undefined,
-    olState: document.getElementById('io-ol-t') ?? undefined,
-    ss: document.getElementById('io-ss') ?? undefined,
+    ols: Object.fromEntries(
+      [...io.querySelectorAll<HTMLElement>('[data-ol]')].map((b) => [b.dataset.ol!, { btn: b, state: io.querySelector<HTMLElement>(`[data-olt="${b.dataset.ol}"]`)! }]),
+    ),
+    ss: q('#io-ss'),
+    estop: D.estop ? { btn: $('io-estop'), pull: $('io-pull'), state: $('io-estop-t') } : undefined,
+    hoa: q('#io-hoa'),
+    lvl: q('#io-lvl'),
+    timer: q('#io-timer'),
     leds: Object.fromEntries([...io.querySelectorAll<HTMLElement>('[data-led]')].map((b) => [b.dataset.led!, b])),
-    fan: (document.getElementById('io-fan') as unknown as HTMLElement) ?? undefined,
+    motors: motors.map((m) => {
+      const el = $(m.id);
+      return { kind: m.kind, fan: el.querySelector<HTMLElement>('.fan')!, text: el.querySelector<HTMLElement>('[data-motor]')! };
+    }),
     note: $('io-note'),
     outs: outs.join(','),
   };
@@ -354,10 +398,33 @@ function wireIO() {
     });
     el.addEventListener('blur', rel);
   }
-  IO.ol?.addEventListener('click', () => applyInput({ t: 'ol', tripped: !S.sim.inputs.olTripped }));
+  for (const [id, o] of Object.entries(IO.ols))
+    o.btn.addEventListener('click', () => applyInput({ t: 'ol', id, tripped: !S.sim.inputs.ol[id] }));
   IO.ss?.querySelectorAll<HTMLElement>('[data-ss]').forEach((b) =>
     b.addEventListener('click', () => applyInput({ t: 'ss', pos: b.dataset.ss as 'RUN' | 'JOG' })),
   );
+  IO.hoa?.querySelectorAll<HTMLElement>('[data-hoa]').forEach((b) =>
+    b.addEventListener('click', () => applyInput({ t: 'hoa', pos: b.dataset.hoa as 'HAND' | 'OFF' | 'AUTO' })),
+  );
+  IO.lvl?.querySelectorAll<HTMLElement>('[data-lvl]').forEach((b) =>
+    b.addEventListener('click', () => applyInput({ t: 'level', v: b.dataset.lvl as 'LOW' | 'HIGH' })),
+  );
+  IO.estop?.btn.addEventListener('click', () => applyInput({ t: 'estop', latched: true }));
+  IO.estop?.pull.addEventListener('click', () => applyInput({ t: 'estop', latched: false }));
+}
+
+const fmtS = (ms: number) => (ms / 1000).toFixed(1);
+
+function syncTimer() {
+  if (!IO?.timer) return;
+  const sim = S.sim;
+  const preset = sim.presetMs;
+  let txt: string;
+  if (!sim.coils.TR) txt = `TR idle · preset ${fmtS(preset)} s`;
+  else if (sim.inputs.timerDone) txt = `TR ${fmtS(preset)} / ${fmtS(preset)} s · timed out`;
+  else txt = `TR ${fmtS(Math.min(sim.elapsedMs, preset))} / ${fmtS(preset)} s`;
+  IO.timer.textContent = txt;
+  IO.timer.classList.toggle('on', sim.coils.TR);
 }
 
 function syncIO() {
@@ -371,32 +438,79 @@ function syncIO() {
   IO.pwr.setAttribute('aria-checked', String(inputs.power));
   $('io-pwr-t').textContent = inputs.power ? 'ON' : 'OFF';
   for (const [dev, el] of Object.entries(IO.pbs)) el.classList.toggle('down', !!inputs.pb[dev]);
-  if (IO.ol) {
-    IO.ol.textContent = inputs.olTripped ? 'Reset OL' : 'Trip OL';
-    IO.ol.classList.toggle('down', inputs.olTripped);
-    IO.olState!.textContent = inputs.olTripped ? 'TRIPPED · 95-96 open, 97-98 closed' : 'OK · 95-96 closed';
-    IO.olState!.style.color = inputs.olTripped ? '#b42318' : '';
+  const single = Object.keys(IO.ols).length === 1;
+  for (const [id, o] of Object.entries(IO.ols)) {
+    const tripped = !!inputs.ol[id];
+    o.btn.textContent = `${tripped ? 'Reset' : 'Trip'} ${single ? 'OL' : id}`;
+    o.btn.classList.toggle('down', tripped);
+    o.state.textContent = tripped ? (single ? 'TRIPPED · 95-96 open, 97-98 closed' : 'TRIPPED') : single ? 'OK · 95-96 closed' : 'OK';
+    o.state.style.color = tripped ? '#b42318' : '';
   }
   IO.ss?.querySelectorAll<HTMLElement>('[data-ss]').forEach((b) => b.classList.toggle('on', b.dataset.ss === inputs.ss));
+  IO.hoa?.querySelectorAll<HTMLElement>('[data-hoa]').forEach((b) => b.classList.toggle('on', b.dataset.hoa === inputs.hoa));
+  IO.lvl?.querySelectorAll<HTMLElement>('[data-lvl]').forEach((b) => b.classList.toggle('on', b.dataset.lvl === inputs.level));
+  if (IO.estop) {
+    const latched = inputs.estop === 'latched';
+    IO.estop.btn.classList.toggle('latched', latched);
+    IO.estop.btn.textContent = latched ? 'LATCHED' : 'E-STOP';
+    (IO.estop.pull as HTMLButtonElement).disabled = !latched;
+    IO.estop.state.textContent = latched ? 'LATCHED' : 'Released';
+    IO.estop.state.style.color = latched ? '#b42318' : '';
+  }
   for (const [o, el] of Object.entries(IO.leds)) {
     el.classList.toggle('on', outputs[o as OutputId]);
-    el.classList.toggle('chat', chatter && o === 'M');
+    el.classList.toggle('chat', chatter && isCoilOut(o));
   }
-  if (IO.fan) {
-    IO.fan.classList.toggle('on', outputs.M);
-    $('io-motor').textContent = outputs.M ? 'Motor M1 running' : 'Motor M1 stopped';
+  for (const m of IO.motors) {
+    if (m.kind === 'FR') {
+      const f = outputs.F;
+      const r = outputs.R;
+      m.fan.classList.toggle('on', f || r);
+      m.fan.classList.toggle('rev', r && !f);
+      m.text.textContent = f && r ? 'Motor: F and R both in!' : f ? 'Motor forward' : r ? 'Motor reverse' : 'Motor stopped';
+      m.text.style.color = f && r ? '#b42318' : '';
+    } else {
+      const coil = m.kind;
+      m.fan.classList.toggle('on', outputs[coil]);
+      m.text.textContent = `Motor ${m.kind === 'M' ? 'M1' : m.kind} ${outputs[coil] ? 'running' : 'stopped'}`;
+    }
   }
+  syncTimer();
   const anyPb = Object.values(inputs.pb).some(Boolean);
-  const hasSeal = Object.values(fillOf()).includes('M_NO');
+  const hasSeal = Object.values(fillOf()).some((k) => {
+    const src = k ? card(k).src : null;
+    return src?.type === 'aux' && src.form === 'NO';
+  });
+  const anyCoil = outputs.M || outputs.CR || outputs.F || outputs.R || outputs.M1 || outputs.M2;
   let note = '';
   let warn = false;
-  if (chatter) {
+  if (S.sim.interlockViolation) {
+    note = 'F and R were both energized: on a reversing starter that is a phase-to-phase short.';
+    warn = true;
+  } else if (chatter) {
     note = 'Relay chatter: the coil pulls in, its own contact changes and drops it out, over and over.';
     warn = true;
-  } else if (outputs.M && !anyPb && hasSeal) note = 'M is sealed in: its own contact is carrying the coil.';
+  } else if (anyCoil && !anyPb && hasSeal && !S.level.devices.float && !S.level.devices.timer && !S.level.devices.hoa) note = 'Sealed in: the coil\'s own contact is carrying it.';
   else if (!inputs.power) note = 'Control power is off. Every coil drops out and any seal-in is lost.';
   IO.note.textContent = note;
   IO.note.classList.toggle('warn', warn);
+}
+
+// real-time clock for the on-delay timer (the simulation itself is deterministic; this only feeds it time)
+{
+  let last = Date.now();
+  window.setInterval(() => {
+    const now = Date.now();
+    const dt = Math.min(now - last, 1000);
+    last = now;
+    if (!IO || !S.level.devices.timer || !S.sim.coils.TR || S.sim.inputs.timerDone) return;
+    const before = JSON.stringify([S.sim.outputs, S.sim.inputs.timerDone]);
+    S.sim.advance(dt);
+    if (JSON.stringify([S.sim.outputs, S.sim.inputs.timerDone]) !== before) {
+      renderPrint();
+      syncIO();
+    } else syncTimer();
+  }, 50);
 }
 
 // ---------------------------------------------------------------- placing cards
@@ -624,15 +738,16 @@ function dlg(title: string, body: string, foot: string, kind = '') {
 }
 
 function showLevels() {
-  const body = `<div class="lvl-list">${LEVELS.map((l, i) => {
+  const body = `<div class="lvl-list" style="grid-template-rows:repeat(${Math.ceil(LEVELS.length / 2)},auto)">${LEVELS.map((l, i) => {
     const ok = unlocked(i);
     return `<button class="lvl${i === S.idx ? ' cur' : ''}" data-act="goto" data-i="${i}" ${ok ? '' : 'disabled'}><span class="no">#${l.id}</span><span class="t">${esc(l.title)}</span><span class="k${l.kind === 'practice' ? ' p' : ''}">${l.kind}</span><span class="ck">${S.solved.has(l.id) ? '✓' : ok ? '' : '🔒'}</span></button>`;
   }).join('')}</div>`;
-  openModal(dlg('Work Orders', body, `<button class="btn" data-act="close" data-autofocus>Close</button>`));
+  openModal(dlg('Work Orders', body, `<button class="btn" data-act="close" data-autofocus>Close</button>`), true);
 }
 
 const REF_EXTRA: { minLevel: number; key: string; meaning: string }[] = [
   { minLevel: 7, key: 'PL2_STOPPED', meaning: 'Second pilot light (red). Same symbol as PL1; the tag and label say what it reports.' },
+  { minLevel: 21, key: 'PL3_FWD', meaning: 'Pilot light with an amber lens. Same lamp symbol; the tag and label say what it reports.' },
 ];
 
 function showReference() {

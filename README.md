@@ -32,6 +32,7 @@ npm run dev        # http://localhost:5173/understanding-motor-controls/
 npm test           # vitest: engine, verify and every level
 npm run build      # type-check + production build into dist/
 npm run shoot      # headless screenshots + scripted play-through (needs a prior build and /usr/bin/google-chrome)
+node scripts/shoot-wo11plus.mjs   # screenshots + headless UI solve of WO11-WO22 (writes to ../understanding-motor-controls-notes/screenshots-printfixer)
 ```
 
 ## Notes

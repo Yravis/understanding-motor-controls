@@ -90,7 +90,7 @@ function body(spec: CardSpec, st: SymState): string {
           ? `<path d="M0 0H38M52 0H90M38 -14V14M52 -14V14M32 12L58 -12"/>`
           : `<path d="M0 0H38M52 0H90M38 -14V14M52 -14V14"/>`) +
         // float ball hanging on a stem below the contact
-        `<path d="M45 14V21"/><circle cx="45" cy="27" r="6" class="floatball"/><path d="M28 27H35M55 27H62" class="water"/>`
+        `<path d="M45 14V18"/><circle cx="45" cy="23" r="5" class="floatball"/><path d="M29 23H37M53 23H61" class="water"/>`
       );
     }
     case 'timedNO':
