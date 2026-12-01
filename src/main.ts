@@ -1,0 +1,651 @@
+import './style.css';
+import { CARDS, PB_LABEL, card, specKey } from './engine/cards';
+import { Sim } from './engine/sim';
+import { circuitOf, verifyFill } from './engine/verify';
+import type { OutputId, SlotFill } from './engine/types';
+import { LEVELS } from './levels/levels';
+import type { LevelDef } from './levels/types';
+import { renderDiagram } from './ui/diagram';
+import { cardSVG } from './ui/symbols';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// ---------------------------------------------------------------- progress
+const KEY = 'umc-printfixer';
+interface Saved {
+  v: 1;
+  solved: number[];
+  idx: number;
+}
+function loadSaved(): Saved {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const j = JSON.parse(raw);
+      if (j && j.v === 1 && Array.isArray(j.solved) && typeof j.idx === 'number') return j;
+    }
+  } catch {
+    /* ignore */
+  }
+  return { v: 1, solved: [], idx: 0 };
+}
+function save() {
+  const s: Saved = { v: 1, solved: [...S.solved], idx: S.idx };
+  try {
+    localStorage.setItem(KEY, JSON.stringify(s));
+  } catch {
+    /* private mode etc. */
+  }
+}
+
+// ---------------------------------------------------------------- state
+const S = {
+  idx: 0,
+  solved: new Set<number>(),
+  level: LEVELS[0] as LevelDef,
+  slotCard: {} as Record<string, string | null>, // movable slot -> card instance id
+  order: [] as string[], // bin display order (all movable card instances)
+  sel: null as string | null,
+  hint: 0,
+  flash: null as string | null,
+  sim: null as unknown as Sim,
+  held: new Set<string>(),
+};
+
+const unlocked = (i: number) => i === 0 || S.solved.has(LEVELS[i - 1].id);
+
+function fillOf(): SlotFill {
+  const f: SlotFill = {};
+  for (const s of S.level.slots) f[s.id] = s.locked ? s.ref : S.slotCard[s.id] ? specKey(S.slotCard[s.id]!) : null;
+  return f;
+}
+const placedSet = () => new Set(Object.values(S.slotCard).filter(Boolean) as string[]);
+const slotDef = (id: string) => S.level.slots.find((s) => s.id === id)!;
+
+function loadLevel(i: number) {
+  S.idx = Math.max(0, Math.min(LEVELS.length - 1, i));
+  S.level = LEVELS[S.idx];
+  S.slotCard = {};
+  for (const s of S.level.slots) if (!s.locked) S.slotCard[s.id] = s.start ?? null;
+  S.order = [...S.level.bin, ...S.level.slots.filter((s) => !s.locked && s.start).map((s) => s.start!)];
+  S.sel = null;
+  S.hint = 0;
+  S.flash = null;
+  S.held.clear();
+  hideHint();
+  rebuildSim();
+  buildWO();
+  buildIO();
+  renderAll();
+  say(`Work order ${S.idx + 1}: ${S.level.title}. Drag symbols from the Parts Bin onto the dashed slots.`);
+  save();
+}
+
+function rebuildSim() {
+  S.sim = new Sim(circuitOf(S.level, fillOf()));
+  S.held.clear();
+}
+
+// ---------------------------------------------------------------- status
+function say(msg: string, err = false) {
+  const el = $('sb-msg');
+  el.textContent = msg;
+  el.classList.toggle('err', err);
+}
+
+// ---------------------------------------------------------------- rendering
+function renderAll() {
+  renderPrint();
+  renderBin();
+  renderStatus();
+  syncIO();
+  renderToolbar();
+}
+
+function selectedSlot(): string | null {
+  if (!S.sel) return null;
+  for (const [k, v] of Object.entries(S.slotCard)) if (v === S.sel) return k;
+  return null;
+}
+
+function renderPrint() {
+  const movable = new Set(Object.entries(S.slotCard).filter(([, v]) => v).map(([k]) => k));
+  const r = renderDiagram({
+    level: S.level,
+    circuit: S.sim.circuit,
+    inp: S.sim.inputs,
+    coils: S.sim.coils,
+    outputs: S.sim.outputs,
+    movable,
+    flashSlot: S.flash,
+    selectedSlot: selectedSlot(),
+  });
+  const paper = $('paper');
+  paper.innerHTML = r.svg;
+  const svg = paper.querySelector('svg') as SVGSVGElement;
+  svg.style.maxWidth = `${Math.round(r.width * 1.4)}px`;
+  svg.style.maxHeight = `${Math.round(r.height * 1.4)}px`;
+  $('print-note').textContent = `${S.level.rungs.length} rung${S.level.rungs.length > 1 ? 's' : ''} · control circuit between L1 and L2`;
+}
+
+function renderBin() {
+  const placed = placedSet();
+  const items = S.order.filter((id) => !placed.has(id));
+  const bin = $('bin');
+  bin.innerHTML = items.length
+    ? items
+        .map(
+          (id) =>
+            `<div class="card${S.sel === id ? ' sel' : ''}" data-card="${id}" title="${esc(card(id).name)}">${cardSVG(card(id))}</div>`,
+        )
+        .join('')
+    : `<div class="hint-empty">Bin is empty. Drag a placed symbol back here to remove it.</div>`;
+}
+
+function renderStatus() {
+  $('sb-wo').textContent = `WORK ORDER #${String(S.level.id).padStart(4, '0')}${S.solved.has(S.level.id) ? ' ✓' : ''}`;
+  const f = fillOf();
+  const n = S.level.slots.filter((s) => f[s.id]).length;
+  $('sb-slots').textContent = `Slots filled: ${n}/${S.level.slots.length}`;
+}
+
+function renderToolbar() {
+  ($('btn-prev') as HTMLButtonElement).disabled = S.idx === 0;
+  ($('btn-next') as HTMLButtonElement).disabled = S.idx >= LEVELS.length - 1 || !unlocked(S.idx + 1);
+}
+
+// ---------------------------------------------------------------- work order panel
+function buildWO() {
+  const L = S.level;
+  const solved = S.solved.has(L.id);
+  let h = `<div class="wo-head">Work order #${String(L.id).padStart(4, '0')}</div>`;
+  h += `<h2>${esc(L.title)} ${solved ? '<span class="solved">✓ SOLVED</span>' : ''}</h2>`;
+  if (L.kind === 'concept') {
+    h += `<div class="badge new">NEW ON THIS PRINT · ${esc(L.topic ?? '')}</div>`;
+    h += (L.lesson ?? []).map((p) => `<p>${esc(p)}</p>`).join('');
+    h += `<h3>New symbols</h3>`;
+    h += (L.newSyms ?? [])
+      .map((n) => `<div class="symrow"><div class="card">${cardSVG(CARDS[n.key])}</div><div class="meaning"><b>${esc(CARDS[n.key].name)}</b><br>${esc(n.meaning)}</div></div>`)
+      .join('');
+    h += `<div class="watch"><b>Watch out:</b> ${esc(L.watchOut ?? '')}</div>`;
+  } else {
+    h += `<div class="badge practice">PRACTICE</div>`;
+    h += `<div class="report">${esc(L.symptom ?? '')}</div>`;
+  }
+  h += `<h3>Requirements</h3><ul>${L.requirements.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>`;
+  const wo = $('wo');
+  wo.innerHTML = h;
+  wo.scrollTop = 0;
+  $('wo-task').innerHTML = `<div class="task"><b>Your task:</b> ${esc(L.task)}</div>`;
+}
+
+// ---------------------------------------------------------------- I/O panel
+interface IORefs {
+  pwr: HTMLElement;
+  pbs: Record<string, HTMLElement>;
+  ol?: HTMLElement;
+  olState?: HTMLElement;
+  ss?: HTMLElement;
+  leds: Record<string, HTMLElement>;
+  fan?: HTMLElement;
+  note: HTMLElement;
+  outs: string;
+}
+let IO: IORefs;
+
+const OUT_INFO: Record<OutputId, { label: string; color: string }> = {
+  M: { label: 'M coil', color: '#f59f00' },
+  CR: { label: 'CR coil', color: '#f59f00' },
+  PL1: { label: 'PL1 RUN', color: '#1f9d55' },
+  PL2: { label: 'PL2 STOPPED', color: '#d93025' },
+};
+
+function shownOutputs(): OutputId[] {
+  const set = new Set<OutputId>();
+  const fill = fillOf();
+  for (const s of S.level.slots) {
+    if (s.role !== 'load') continue;
+    for (const key of [s.ref, fill[s.id]]) {
+      if (!key) continue;
+      const src = card(key).src;
+      if (src.type === 'coil') set.add(src.coil);
+      if (src.type === 'light') set.add(src.light);
+    }
+  }
+  return (['M', 'CR', 'PL1', 'PL2'] as OutputId[]).filter((o) => set.has(o));
+}
+
+function buildIO() {
+  const L = S.level;
+  const outs = shownOutputs();
+  let h = `<div class="io-row"><span class="io-label">Control power</span><button class="sw on" id="io-pwr" role="switch" aria-checked="true" aria-label="Control power"></button><span id="io-pwr-t" class="pwr-t">ON</span>`;
+  if (L.devices.ss)
+    h += `<span class="io-label ss-label">SS1</span><div class="seg" id="io-ss"><button data-ss="RUN" class="on">RUN</button><button data-ss="JOG">JOG</button></div>`;
+  h += `</div>`;
+  h += `<div class="io-row"><span class="io-label">Pushbuttons</span><div class="pbs">${L.devices.pbs
+    .map((p) => `<button class="io-btn" data-pb="${p}">${PB_LABEL[p]} <small>${p}</small></button>`)
+    .join('')}</div></div>`;
+  if (L.devices.ol)
+    h += `<div class="io-row"><span class="io-label">Overload</span><button class="io-btn" id="io-ol">Trip OL</button><span id="io-ol-t" class="ol-t">OK · 95-96 closed</span></div>`;
+  h += `<div class="io-row"><span class="io-label">Outputs</span><div class="outs">${outs
+    .map((o) => `<div class="out"><span class="led" data-led="${o}" style="--c:${OUT_INFO[o].color}"></span>${OUT_INFO[o].label}</div>`)
+    .join('')}${
+    outs.includes('M')
+      ? `<div class="out motor"><svg class="fan" id="io-fan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 12V3M12 12l7.8 4.5M12 12l-7.8 4.5" stroke-linecap="round"/></svg><span id="io-motor">Motor M1 stopped</span></div>`
+      : ''
+  }</div></div>`;
+  h += `<div class="ionote" id="io-note"></div>`;
+  const io = $('io');
+  io.innerHTML = h;
+  IO = {
+    pwr: $('io-pwr'),
+    pbs: Object.fromEntries([...io.querySelectorAll<HTMLElement>('[data-pb]')].map((b) => [b.dataset.pb!, b])),
+    ol: document.getElementById('io-ol') ?? undefined,
+    olState: document.getElementById('io-ol-t') ?? undefined,
+    ss: document.getElementById('io-ss') ?? undefined,
+    leds: Object.fromEntries([...io.querySelectorAll<HTMLElement>('[data-led]')].map((b) => [b.dataset.led!, b])),
+    fan: (document.getElementById('io-fan') as unknown as HTMLElement) ?? undefined,
+    note: $('io-note'),
+    outs: outs.join(','),
+  };
+  wireIO();
+}
+
+function applyInput(a: Parameters<Sim['apply']>[0]) {
+  S.sim.apply(a);
+  renderPrint();
+  syncIO();
+}
+
+function wireIO() {
+  IO.pwr.addEventListener('click', () => applyInput({ t: 'power', on: !S.sim.inputs.power }));
+  for (const [dev, el] of Object.entries(IO.pbs)) {
+    let down = false;
+    const press = () => {
+      if (down) return;
+      down = true;
+      S.held.add(dev);
+      applyInput({ t: 'pb', dev, pressed: true });
+    };
+    const rel = () => {
+      if (!down) return;
+      down = false;
+      S.held.delete(dev);
+      applyInput({ t: 'pb', dev, pressed: false });
+    };
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      press();
+    });
+    el.addEventListener('pointerup', rel);
+    el.addEventListener('pointercancel', rel);
+    el.addEventListener('lostpointercapture', rel);
+    el.addEventListener('keydown', (e) => {
+      if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+        e.preventDefault();
+        press();
+      }
+    });
+    el.addEventListener('keyup', (e) => {
+      if (e.key === ' ' || e.key === 'Enter') rel();
+    });
+    el.addEventListener('blur', rel);
+  }
+  IO.ol?.addEventListener('click', () => applyInput({ t: 'ol', tripped: !S.sim.inputs.olTripped }));
+  IO.ss?.querySelectorAll<HTMLElement>('[data-ss]').forEach((b) =>
+    b.addEventListener('click', () => applyInput({ t: 'ss', pos: b.dataset.ss as 'RUN' | 'JOG' })),
+  );
+}
+
+function syncIO() {
+  if (!IO) return;
+  // output set can change when the player places a different load card
+  if (shownOutputs().join(',') !== IO.outs) {
+    buildIO();
+  }
+  const { inputs, outputs, chatter } = S.sim;
+  IO.pwr.classList.toggle('on', inputs.power);
+  IO.pwr.setAttribute('aria-checked', String(inputs.power));
+  $('io-pwr-t').textContent = inputs.power ? 'ON' : 'OFF';
+  for (const [dev, el] of Object.entries(IO.pbs)) el.classList.toggle('down', !!inputs.pb[dev]);
+  if (IO.ol) {
+    IO.ol.textContent = inputs.olTripped ? 'Reset OL' : 'Trip OL';
+    IO.ol.classList.toggle('down', inputs.olTripped);
+    IO.olState!.textContent = inputs.olTripped ? 'TRIPPED · 95-96 open, 97-98 closed' : 'OK · 95-96 closed';
+    IO.olState!.style.color = inputs.olTripped ? '#b42318' : '';
+  }
+  IO.ss?.querySelectorAll<HTMLElement>('[data-ss]').forEach((b) => b.classList.toggle('on', b.dataset.ss === inputs.ss));
+  for (const [o, el] of Object.entries(IO.leds)) {
+    el.classList.toggle('on', outputs[o as OutputId]);
+    el.classList.toggle('chat', chatter && o === 'M');
+  }
+  if (IO.fan) {
+    IO.fan.classList.toggle('on', outputs.M);
+    $('io-motor').textContent = outputs.M ? 'Motor M1 running' : 'Motor M1 stopped';
+  }
+  const anyPb = Object.values(inputs.pb).some(Boolean);
+  const hasSeal = Object.values(fillOf()).includes('M_NO');
+  let note = '';
+  let warn = false;
+  if (chatter) {
+    note = 'Relay chatter: the coil pulls in, its own contact changes and drops it out, over and over.';
+    warn = true;
+  } else if (outputs.M && !anyPb && hasSeal) note = 'M is sealed in: its own contact is carrying the coil.';
+  else if (!inputs.power) note = 'Control power is off. Every coil drops out and any seal-in is lost.';
+  IO.note.textContent = note;
+  IO.note.classList.toggle('warn', warn);
+}
+
+// ---------------------------------------------------------------- placing cards
+function reject(msg: string, slotId?: string) {
+  say(msg, true);
+  if (slotId) {
+    const g = document.querySelector(`[data-slot="${slotId}"]`);
+    g?.classList.remove('reject');
+    void (g as SVGElement | null)?.getBoundingClientRect();
+    g?.classList.add('reject');
+  }
+}
+
+function placeCard(inst: string, from: string, slotId: string) {
+  const def = slotDef(slotId);
+  const spec = card(inst);
+  if (def.locked) return reject('That symbol is part of the print. It is locked and cannot be moved or replaced.', slotId);
+  if (spec.role !== def.role)
+    return reject(`${spec.tag} is a ${spec.role}, but this position needs a ${def.role}. A ${def.role === 'load' ? 'load goes at the right end of its rung' : 'contact goes on the left of the load'}.`, slotId);
+  if (from === slotId) return;
+  const occ = S.slotCard[slotId];
+  S.slotCard[slotId] = inst;
+  if (from !== 'bin') S.slotCard[from] = occ && card(occ).role === slotDef(from).role ? occ : null;
+  S.sel = null;
+  after(occ ? `Swapped in ${spec.name}.` : `Placed ${spec.name}.`);
+}
+
+function removeCard(from: string) {
+  if (from === 'bin') return;
+  S.slotCard[from] = null;
+  S.sel = null;
+  after('Removed from the print. Back in the Parts Bin.');
+}
+
+function after(msg: string) {
+  rebuildSim();
+  hideHint();
+  renderAll();
+  say(msg);
+}
+
+// ---------------------------------------------------------------- pointer handling (drag, click-to-select)
+interface Press {
+  inst: string | null;
+  from: string; // 'bin' | slot id | 'bin-area'
+  x: number;
+  y: number;
+  started: boolean;
+  ghost?: HTMLElement;
+}
+let press: Press | null = null;
+
+function hitAt(x: number, y: number): { slot?: string; bin?: boolean } {
+  const el = document.elementFromPoint(x, y);
+  if (!el) return {};
+  const slot = el.closest('[data-slot]') as HTMLElement | null;
+  if (slot) return { slot: slot.dataset.slot };
+  if (el.closest('#bin')) return { bin: true };
+  return {};
+}
+
+function clearOver() {
+  document.querySelectorAll('.slot.over, .slot.bad').forEach((e) => e.classList.remove('over', 'bad'));
+  $('bin').classList.remove('over');
+}
+
+$('app').addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || (e.target as Element).closest('.toolbar, #io')) return;
+  const t = e.target as Element;
+  const cardEl = t.closest('#bin .card[data-card]') as HTMLElement | null;
+  const slotEl = t.closest('[data-slot]') as HTMLElement | null;
+  if (cardEl) press = { inst: cardEl.dataset.card!, from: 'bin', x: e.clientX, y: e.clientY, started: false };
+  else if (slotEl) {
+    const id = slotEl.dataset.slot!;
+    press = { inst: S.slotCard[id] ?? null, from: id, x: e.clientX, y: e.clientY, started: false };
+  } else if (t.closest('#bin')) press = { inst: null, from: 'bin-area', x: e.clientX, y: e.clientY, started: false };
+  if (press && press.inst) e.preventDefault();
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!press) return;
+  if (!press.started) {
+    if (!press.inst || Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5) return;
+    press.started = true;
+    const g = document.createElement('div');
+    g.className = 'card ghost';
+    g.innerHTML = cardSVG(card(press.inst));
+    document.body.appendChild(g);
+    press.ghost = g;
+    document.querySelector(`#bin [data-card="${press.inst}"]`)?.classList.add('drag-origin');
+    document.querySelector(`[data-slot="${press.from}"]`)?.classList.add('drag-origin');
+    say('Drop it on a dashed slot, or back in the Parts Bin to remove it.');
+  }
+  press.ghost!.style.left = `${e.clientX}px`;
+  press.ghost!.style.top = `${e.clientY}px`;
+  clearOver();
+  const h = hitAt(e.clientX, e.clientY);
+  if (h.slot) {
+    const def = slotDef(h.slot);
+    const ok = !def.locked && card(press.inst!).role === def.role;
+    document.querySelector(`[data-slot="${h.slot}"]`)?.classList.add(ok ? 'over' : 'bad');
+  } else if (h.bin && press.from !== 'bin') $('bin').classList.add('over');
+});
+
+function endPress(e: PointerEvent | null, cancelled: boolean) {
+  const p = press;
+  press = null;
+  if (!p) return;
+  clearOver();
+  p.ghost?.remove();
+  document.querySelectorAll('.drag-origin').forEach((n) => n.classList.remove('drag-origin'));
+  if (!e || cancelled) return;
+  const h = hitAt(e.clientX, e.clientY);
+  if (p.started && p.inst) {
+    if (h.slot) placeCard(p.inst, p.from, h.slot);
+    else if (h.bin) removeCard(p.from);
+    return;
+  }
+  // plain click: tap-to-select, then tap-to-place
+  clickAt(p, h);
+}
+window.addEventListener('pointerup', (e) => endPress(e, false));
+window.addEventListener('pointercancel', () => endPress(null, true));
+
+function clickAt(p: Press, h: { slot?: string; bin?: boolean }) {
+  if (S.sel) {
+    if (h.slot) {
+      const from = selectedSlot() ?? 'bin';
+      return placeCard(S.sel, from, h.slot);
+    }
+    if (h.bin) {
+      if (p.inst === S.sel) {
+        S.sel = null;
+        renderAll();
+        return say('Selection cleared.');
+      }
+      if (p.inst && p.from === 'bin') {
+        S.sel = p.inst;
+        renderAll();
+        return say(`Selected ${card(p.inst).name}. Tap a slot to place it.`);
+      }
+      const from = selectedSlot();
+      if (from) return removeCard(from);
+      S.sel = null;
+      return renderAll();
+    }
+    S.sel = null;
+    return renderAll();
+  }
+  if (p.inst) {
+    S.sel = p.inst;
+    renderAll();
+    say(`Selected ${card(p.inst).name}. Tap a slot to place it.`);
+  } else if (h.slot && slotDef(h.slot).locked) {
+    say('That symbol is part of the print. It is locked.');
+  }
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!$('modal').hidden) closeModal();
+  else if (S.sel) {
+    S.sel = null;
+    renderAll();
+  }
+});
+
+// ---------------------------------------------------------------- hints
+function hideHint() {
+  $('hintbar').hidden = true;
+  S.flash = null;
+}
+
+function showHint() {
+  S.hint = Math.min(3, S.hint + 1);
+  const L = S.level;
+  const fill = fillOf();
+  const wrong = L.slots.find((s) => !s.locked && fill[s.id] !== s.ref);
+  let text: string;
+  S.flash = null;
+  if (!wrong) {
+    text = 'Every movable slot already matches the textbook print. Press Verify to check the behavior.';
+  } else if (S.hint === 1) {
+    text = L.hints[0];
+  } else if (S.hint === 2) {
+    text = L.hints[1];
+    S.flash = wrong.id;
+  } else {
+    const have = fill[wrong.id] ? ` Take out ${card(fill[wrong.id]!).name}, then` : '';
+    text = `${have ? have.trim() + ' put in' : 'Put'} ${card(wrong.ref).name} in the ${wrong.label} slot.`;
+    S.flash = wrong.id;
+  }
+  const bar = $('hintbar');
+  bar.hidden = false;
+  bar.innerHTML = `<b>Hint ${S.hint}/3</b>${esc(text)}`;
+  renderPrint();
+}
+
+// ---------------------------------------------------------------- dialogs
+function openModal(html: string, wide = false) {
+  const m = $('modal');
+  m.innerHTML = `<div class="dlg${wide ? ' wide' : ''}" role="dialog" aria-modal="true">${html}</div>`;
+  m.hidden = false;
+  m.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+}
+function closeModal() {
+  $('modal').hidden = true;
+  $('modal').innerHTML = '';
+}
+$('modal').addEventListener('click', (e) => {
+  const t = e.target as HTMLElement;
+  if (t === $('modal')) return closeModal();
+  const act = t.closest('[data-act]') as HTMLElement | null;
+  if (!act) return;
+  const a = act.dataset.act!;
+  closeModal();
+  if (a === 'next') loadLevel(S.idx + 1);
+  else if (a === 'levels') showLevels();
+  else if (a === 'goto') loadLevel(Number(act.dataset.i));
+  else if (a === 'hint') showHint();
+});
+
+function dlg(title: string, body: string, foot: string, kind = '') {
+  return `<div class="dlg-title ${kind}"><span>${esc(title)}</span><button class="dlg-x" data-act="close" aria-label="Close">×</button></div><div class="dlg-body">${body}</div><div class="dlg-foot">${foot}</div>`;
+}
+
+function showLevels() {
+  const body = `<div class="lvl-list">${LEVELS.map((l, i) => {
+    const ok = unlocked(i);
+    return `<button class="lvl${i === S.idx ? ' cur' : ''}" data-act="goto" data-i="${i}" ${ok ? '' : 'disabled'}><span class="no">#${l.id}</span><span class="t">${esc(l.title)}</span><span class="k${l.kind === 'practice' ? ' p' : ''}">${l.kind}</span><span class="ck">${S.solved.has(l.id) ? '✓' : ok ? '' : '🔒'}</span></button>`;
+  }).join('')}</div>`;
+  openModal(dlg('Work Orders', body, `<button class="btn" data-act="close" data-autofocus>Close</button>`));
+}
+
+const REF_EXTRA: { minLevel: number; key: string; meaning: string }[] = [
+  { minLevel: 7, key: 'PL2_STOPPED', meaning: 'Second pilot light (red). Same symbol as PL1; the tag and label say what it reports.' },
+];
+
+function showReference() {
+  const items: { key: string; meaning: string }[] = [];
+  for (const l of LEVELS.filter((x) => x.id <= S.level.id)) for (const n of l.newSyms ?? []) items.push(n);
+  for (const x of REF_EXTRA) if (S.level.id >= x.minLevel) items.push(x);
+  const body =
+    items.length === 0
+      ? '<p>Symbols will be listed here as they are introduced.</p>'
+      : `<div class="refgrid">${items
+          .map((n) => `<div class="symrow"><div class="card">${cardSVG(CARDS[n.key])}</div><div class="meaning"><b>${esc(CARDS[n.key].name)}</b>${esc(n.meaning)}</div></div>`)
+          .join('')}</div>`;
+  openModal(
+    dlg('Symbol reference', `<p class="dlg-meta">Symbols introduced so far</p>${body}`, `<button class="btn" data-act="close" data-autofocus>Close</button>`),
+    true,
+  );
+}
+
+function verify() {
+  const L = S.level;
+  const r = verifyFill(L, fillOf());
+  if (r.failure?.kind === 'empty') {
+    say(r.failure.text, true);
+    openModal(dlg('Not finished', `<p>${esc(r.failure.text)}</p>`, `<button class="btn primary" data-act="close" data-autofocus>OK</button>`, 'bad'));
+    return;
+  }
+  if (r.ok) {
+    S.solved.add(L.id);
+    save();
+    buildWO();
+    renderStatus();
+    renderToolbar();
+    const last = S.idx >= LEVELS.length - 1;
+    say(`Work order ${L.id} complete.`);
+    openModal(
+      dlg(
+        'Verified',
+        `<div class="dlg-meta">Tests passed ${r.passed}/${r.total} · stress test passed</div><p><b>${last ? 'That was the last work order in this set.' : 'Work order complete!'}</b></p><p>${esc(L.takeaway)}</p>`,
+        last
+          ? `<button class="btn" data-act="close">Stay Here</button><button class="btn primary" data-act="levels" data-autofocus>Back to Levels</button>`
+          : `<button class="btn" data-act="close">Stay Here</button><button class="btn primary" data-act="next" data-autofocus>Next Work Order ▶</button>`,
+        'ok',
+      ),
+    );
+  } else {
+    const f = r.failure!;
+    say(`Verify failed: ${f.text}`, true);
+    openModal(
+      dlg(
+        f.kind === 'stress' ? 'Almost: stress test failed' : 'Not quite',
+        `<div class="dlg-meta">Tests passed ${r.passed}/${r.total}${f.kind === 'stress' ? ' · stress test failed' : ''}</div>` +
+          (f.kind === 'stress' ? `<p>It passes the scripted tests, but this shorter sequence breaks it:</p>` : '') +
+          `<div class="dlg-quote">${esc(f.text)}</div>`,
+        `<button class="btn" data-act="hint">Hint</button><button class="btn primary" data-act="close" data-autofocus>Keep Fixing</button>`,
+        'bad',
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- toolbar
+$('btn-prev').addEventListener('click', () => loadLevel(S.idx - 1));
+$('btn-next').addEventListener('click', () => unlocked(S.idx + 1) && loadLevel(S.idx + 1));
+$('btn-levels').addEventListener('click', showLevels);
+$('btn-reset').addEventListener('click', () => loadLevel(S.idx));
+$('btn-hint').addEventListener('click', showHint);
+$('btn-ref').addEventListener('click', showReference);
+$('btn-verify').addEventListener('click', verify);
+
+// ---------------------------------------------------------------- boot
+{
+  const saved = loadSaved();
+  S.solved = new Set(saved.solved.filter((n) => LEVELS.some((l) => l.id === n)));
+  let i = Math.max(0, Math.min(LEVELS.length - 1, saved.idx));
+  while (i > 0 && !unlocked(i)) i--;
+  loadLevel(i);
+}
