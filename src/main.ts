@@ -2,7 +2,7 @@ import './style.css';
 import { CARDS, PB_LABEL, card, specKey } from './engine/cards';
 import { Sim } from './engine/sim';
 import { circuitOf, verifyFill } from './engine/verify';
-import type { OutputId, SlotFill } from './engine/types';
+import { isGroup, type OutputId, type SlotFill } from './engine/types';
 import { LEVELS } from './levels/levels';
 import type { LevelDef } from './levels/types';
 import { renderDiagram } from './ui/diagram';
@@ -128,7 +128,8 @@ function renderPrint() {
   svg.style.maxHeight = `${Math.round(r.height * 1.4)}px`;
   // dense prints scale down only so far; below this the panel scrolls vertically instead
   svg.style.minHeight = `${Math.round(r.height * 0.6)}px`;
-  $('print-note').textContent = `${S.level.rungs.length} rung${S.level.rungs.length > 1 ? 's' : ''} · control circuit between L1 and L2`;
+  const rungCount = S.level.rungs.reduce((a, r) => a + (isGroup(r) ? r.rungs.length : 1), 0);
+  $('print-note').textContent = `${rungCount} rung${rungCount > 1 ? 's' : ''} · control circuit between L1 and L2`;
 }
 
 function renderBin() {

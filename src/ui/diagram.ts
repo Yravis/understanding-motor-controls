@@ -252,7 +252,9 @@ export function renderDiagram(o: RenderOpts): Rendered {
       num(preX - GAP / 2, cy0, 1, anyOn);
       series(g.pre, preX, cy0, power, brOk.some(Boolean) && postOk, preNums);
       line(preX + preW, cy0, j1, cy0, anyOn);
-    }
+      // shared node after the last pre device (feeds every branch)
+      num(j1 - GAP / 2, cy0, nextNum++, anyOn);
+    } else num(j1 - GAP / 2, cy0, 1, anyOn); // junction 1 is the L1 node
     // branches
     lists.forEach((l, i) => {
       const w = seriesW(l);
