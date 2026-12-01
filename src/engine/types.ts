@@ -39,6 +39,8 @@ export interface CardSpec {
   color?: string;
   /** long name for hints/messages */
   name: string;
+  /** hover/focus tooltip body (does not reveal slot placement) */
+  tip: string;
 }
 
 /** Circuit tree. Series = array of nodes, Par = parallel branches (each a series array). */

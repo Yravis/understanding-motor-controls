@@ -136,12 +136,73 @@ function renderBin() {
   bin.innerHTML = items.length
     ? items
         .map(
-          (id) =>
-            `<div class="card${S.sel === id ? ' sel' : ''}" data-card="${id}" title="${esc(card(id).name)}">${cardSVG(card(id))}</div>`,
+          (id, i) =>
+            `<div class="card${S.sel === id ? ' sel' : ''}" data-card="${id}" tabindex="0" role="button" aria-label="${esc(card(id).name)}" aria-describedby="tipd-${i}">${cardSVG(card(id))}<span class="sr-only" id="tipd-${i}">${esc(card(id).tip)}</span></div>`,
         )
         .join('')
     : `<div class="hint-empty">Bin is empty. Drag a placed symbol back here to remove it.</div>`;
 }
+
+// ---------------------------------------------------------------- parts-bin tooltip
+const tipEl = document.createElement('div');
+tipEl.id = 'bin-tip';
+tipEl.hidden = true;
+tipEl.setAttribute('aria-hidden', 'true');
+document.body.appendChild(tipEl);
+let tipTimer = 0;
+let tipFor: HTMLElement | null = null;
+
+function hideTip() {
+  clearTimeout(tipTimer);
+  tipFor = null;
+  tipEl.hidden = true;
+}
+
+function showTip(el: HTMLElement) {
+  if (!el.isConnected || press?.started) return;
+  const c = card(el.dataset.card!);
+  tipEl.innerHTML = `<strong>${esc(c.name)}</strong><span>${esc(c.tip)}</span>`;
+  tipEl.hidden = false;
+  tipFor = el;
+  const r = el.getBoundingClientRect();
+  const w = tipEl.offsetWidth;
+  const h = tipEl.offsetHeight;
+  const gap = 10;
+  const m = 8;
+  let top = r.top - gap - h;
+  if (top < m) top = r.bottom + gap; // flip below only if no room above
+  const left = Math.max(m, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - m));
+  tipEl.style.left = `${left}px`;
+  tipEl.style.top = `${Math.max(m, top)}px`;
+}
+
+function armTip(el: HTMLElement, delay: number) {
+  hideTip();
+  tipTimer = window.setTimeout(() => showTip(el), delay);
+}
+
+const binCardOf = (t: EventTarget | null) => (t as Element | null)?.closest?.('#bin .card[data-card]') as HTMLElement | null;
+$('bin').addEventListener('pointerover', (e) => {
+  const el = binCardOf(e.target);
+  if (!el || e.pointerType === 'touch' || press) return;
+  if (el === tipFor || binCardOf(e.relatedTarget) === el) return;
+  armTip(el, 250);
+});
+$('bin').addEventListener('pointerout', (e) => {
+  const el = binCardOf(e.target);
+  if (el && binCardOf(e.relatedTarget) !== el) hideTip();
+});
+$('bin').addEventListener('focusin', (e) => {
+  const el = binCardOf(e.target);
+  if (el) armTip(el, 0);
+});
+$('bin').addEventListener('focusout', hideTip);
+window.addEventListener('pointerdown', hideTip, true);
+window.addEventListener('scroll', hideTip, true);
+window.addEventListener('resize', hideTip);
+new MutationObserver(() => {
+  if (tipFor && !tipFor.isConnected) hideTip();
+}).observe($('bin'), { childList: true });
 
 function renderStatus() {
   $('sb-wo').textContent = `WORK ORDER #${String(S.level.id).padStart(4, '0')}${S.solved.has(S.level.id) ? ' ✓' : ''}`;
@@ -475,7 +536,7 @@ function clickAt(p: Press, h: { slot?: string; bin?: boolean }) {
       if (p.inst && p.from === 'bin') {
         S.sel = p.inst;
         renderAll();
-        return say(`Selected ${card(p.inst).name}. Tap a slot to place it.`);
+        return say(`${card(p.inst).name}: ${card(p.inst).tip} Tap a slot to place it.`);
       }
       const from = selectedSlot();
       if (from) return removeCard(from);
@@ -488,7 +549,7 @@ function clickAt(p: Press, h: { slot?: string; bin?: boolean }) {
   if (p.inst) {
     S.sel = p.inst;
     renderAll();
-    say(`Selected ${card(p.inst).name}. Tap a slot to place it.`);
+    say(`${card(p.inst).name}: ${card(p.inst).tip} Tap a slot to place it.`);
   } else if (h.slot && slotDef(h.slot).locked) {
     say('That symbol is part of the print. It is locked.');
   }
