@@ -88,9 +88,9 @@ function reversingTests(lamps: boolean, estop: boolean): TestDef[] {
       st('power on', { F: false, R: false }, 'to stay off when power returns'),
     ),
     test(
-      'FWD and REV pressed together',
+      'REV pressed while already running forward',
       st('press PB5', { F: true }),
-      st('press PB6', { F: true, R: false }, 'to stay forward only (F wins, R is locked out)'),
+      st('press PB6', { F: true, R: false }, 'to stay energized (the electrical interlock holds R out while F is already in; press STOP first)'),
     ),
   ];
   if (estop)
@@ -360,7 +360,7 @@ export const NEW_LEVELS: LevelDef[] = [
     kind: 'concept',
     topic: 'Maintained E-stop, NC, in series ahead of everything',
     lesson: [
-      'An emergency stop is a red mushroom-head pushbutton with an NC contact. Unlike STOP, it is maintained: once pushed it latches open until someone pulls or twists it out. It sits in series ahead of everything else so it can always break the control circuit.',
+      'An emergency stop is a red mushroom-head pushbutton with an NC contact. Unlike STOP, it is maintained: once pushed it latches open until someone pulls or twists it out. It sits in series with the starter coil so it can always drop the motor. A RUN lamp on its own L1–L2 rung is not in the E-stop path; it goes dark because the coil drops.',
       'Because this is three-wire control, resetting the E-stop does not restart the motor: someone has to press START. (On real machines E-stops are often wired through a safety relay; this print shows the basic series connection.)',
     ],
     newSyms: [{ key: 'ES1_NC', meaning: 'E-stop contact, NC. Mushroom head. Closed while pulled out; pushing latches it open until it is pulled or twisted out.' }],
@@ -720,7 +720,7 @@ export const NEW_LEVELS: LevelDef[] = [
       { key: 'TR_NCTO', meaning: 'Timed contact, NCTO: normally closed, timed open.' },
     ],
     watchOut:
-      'The NCTO contact there would start M2 immediately (even before M1) and shut it off five seconds after M1 started.',
+      'The NCTO contact there would start M2 immediately (even before M1) and shut it off five seconds after M1 started. When M1 and TR drop out, that contact closes again and M2 restarts.',
     requirements: [
       'START runs M1. M2 starts 5 s after M1.',
       'STOP drops both, and TR resets.',
@@ -906,7 +906,7 @@ export const NEW_LEVELS: LevelDef[] = [
     title: 'Timed Start, Two Stations',
     kind: 'practice',
     symptom:
-      'Conveyor 1 will not start from anything I press. Conveyor 2 runs by itself as soon as control power comes on, and only the E-stop will stop it. STOP2 doesn\'t do anything.',
+      'Conveyor 1 will not start from anything I press. Conveyor 2 runs by itself as soon as control power comes on, and only the E-stop will stop it. Pulling the E-stop out starts conveyor 2 again. STOP2 doesn\'t do anything.',
     requirements: [
       'Either START starts M1 and it seals in. Either STOP (and the E-stop, and OL1) stops it.',
       'M2 starts 5 s after M1 and stops with it.',
@@ -963,6 +963,7 @@ export const NEW_LEVELS: LevelDef[] = [
         st('press PB2', { M2: true }, 'STOP does not stop conveyor 2'),
         st('release PB2'),
         st('estop push', { M2: false }, 'the E-stop stops it'),
+        st('estop pull', { M1: false, M2: true }, 'pulling the E-stop out starts conveyor 2 again'),
       ],
     },
     takeaway: 'Check every position against its job: STOP2 in series, START2 in parallel, and a timed contact that closes after the delay.',

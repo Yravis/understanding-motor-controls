@@ -1,3 +1,4 @@
+import { card } from './cards';
 import { defaultInputs, noCoils, noOutputs, settle, type Circuit, type CoilState } from './circuit';
 import type { HoaPos, Inputs, Outputs, TankLevel } from './types';
 
@@ -109,4 +110,42 @@ export class Sim {
     }
     this.refresh();
   }
+}
+
+const SEALABLE = ['M', 'CR', 'F', 'R', 'M1', 'M2'] as const;
+
+/**
+ * Coils that are energized only because their own NO auxiliary contact(s) are carrying them:
+ * open every NO aux slot of that coil, re-settle, and see whether the coil drops.
+ */
+export function sealedCoils(sim: Sim): string[] {
+  const out: string[] = [];
+  for (const c of SEALABLE) {
+    if (!sim.coils[c]) continue;
+    const fill = { ...sim.circuit.fill };
+    let any = false;
+    for (const [slot, key] of Object.entries(fill)) {
+      const src = key ? card(key).src : null;
+      if (src?.type === 'aux' && src.coil === c && src.form === 'NO') {
+        fill[slot] = null;
+        any = true;
+      }
+    }
+    if (!any) continue;
+    const s = settle({ ...sim.circuit, fill }, sim.inputs, sim.coils);
+    if (!s.coils[c]) out.push(c);
+  }
+  return out;
+}
+
+/** The I/O panel's one-line status note (warnings win over the seal-in note). */
+export function ioNote(sim: Sim): { note: string; warn: boolean } {
+  if (sim.interlockViolation)
+    return { note: 'F and R were both energized: on a reversing starter that is a phase-to-phase short.', warn: true };
+  if (sim.chatter)
+    return { note: 'Relay chatter: the coil pulls in, its own contact changes and drops it out, over and over.', warn: true };
+  const anyPb = Object.values(sim.inputs.pb).some(Boolean);
+  if (!anyPb && sealedCoils(sim).length) return { note: "Sealed in: the coil's own contact is carrying it.", warn: false };
+  if (!sim.inputs.power) return { note: 'Control power is off. Every coil drops out and any seal-in is lost.', warn: false };
+  return { note: '', warn: false };
 }

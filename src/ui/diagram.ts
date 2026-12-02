@@ -256,30 +256,36 @@ export function renderDiagram(o: RenderOpts): Rendered {
       num(j1 - GAP / 2, cy0, nextNum++, anyOn);
     } else num(j1 - GAP / 2, cy0, 1, anyOn); // junction 1 is the L1 node
     // branches
+    const shared = g.post.length > 0;
     lists.forEach((l, i) => {
       const w = seriesW(l);
       const xb = j2 - PADIN - w;
       const on = bOn[i];
+      const below = bOn.slice(i).some(Boolean);
       line(j1, ys[i], xb, ys[i], on);
       series(l, xb, ys[i], power && preOk, postOk, [undefined, ...l.slice(1).map(() => nextNum++)]);
       line(xb + w, ys[i], j2, ys[i], on);
-      if (i > 0) {
-        const below = bOn.slice(i).some(Boolean);
-        line(j1, ys[i - 1], j1, ys[i], below);
-        line(j2, ys[i - 1], j2, ys[i], below);
+      if (i > 0) line(j1, ys[i - 1], j1, ys[i], below);
+      dot(j1, ys[i], i === 0 ? anyOn : below);
+      if (shared) {
+        // common return node: verticals carry current up to the shared post from any conducting branch at or below
+        if (i > 0) line(j2, ys[i - 1], j2, ys[i], below);
+        dot(j2, ys[i], i === 0 ? anyOn : below);
+      } else {
+        // no shared return: each branch goes straight to L2 on its own
+        line(j2, ys[i], xR, ys[i], on);
+        dot(xR, ys[i], on);
       }
-      dot(j1, ys[i], i === 0 ? anyOn : bOn.slice(i).some(Boolean));
-      dot(j2, ys[i], i === 0 ? anyOn : bOn.slice(i).some(Boolean));
       text.push(`<text x="${LM - 50}" y="${f(ys[i] + 4)}" class="rungno" text-anchor="middle">${++rungNo}</text>`);
     });
     // junction 2 -> shared post devices -> L2
-    if (g.post.length) {
+    if (shared) {
       num(j2 + GAP / 2, cy0, nextNum++, anyOn);
       line(j2, cy0, j2 + GAP, cy0, anyOn);
       series(g.post, j2 + GAP, cy0, power && preOk && brOk.some(Boolean), true, [undefined, ...g.post.slice(1).map(() => nextNum++)]);
       line(j2 + GAP + postW, cy0, xR, cy0, anyOn);
-    } else line(j2, cy0, xR, cy0, anyOn);
-    dot(xR, cy0, anyOn);
+      dot(xR, cy0, anyOn);
+    }
     y0 += off * ROWH + RUNG_GAP;
   };
 

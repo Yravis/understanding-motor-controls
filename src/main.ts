@@ -1,6 +1,6 @@
 import './style.css';
 import { CARDS, PB_LABEL, card, specKey } from './engine/cards';
-import { Sim } from './engine/sim';
+import { Sim, ioNote } from './engine/sim';
 import { circuitOf, verifyFill } from './engine/verify';
 import { isGroup, type OutputId, type SlotFill } from './engine/types';
 import { LEVELS } from './levels/levels';
@@ -473,26 +473,11 @@ function syncIO() {
     } else {
       const coil = m.kind;
       m.fan.classList.toggle('on', outputs[coil]);
-      m.text.textContent = `Motor ${m.kind === 'M' ? 'M1' : m.kind} ${outputs[coil] ? 'running' : 'stopped'}`;
+      m.text.textContent = `Motor ${m.kind} ${outputs[coil] ? 'running' : 'stopped'}`;
     }
   }
   syncTimer();
-  const anyPb = Object.values(inputs.pb).some(Boolean);
-  const hasSeal = Object.values(fillOf()).some((k) => {
-    const src = k ? card(k).src : null;
-    return src?.type === 'aux' && src.form === 'NO';
-  });
-  const anyCoil = outputs.M || outputs.CR || outputs.F || outputs.R || outputs.M1 || outputs.M2;
-  let note = '';
-  let warn = false;
-  if (S.sim.interlockViolation) {
-    note = 'F and R were both energized: on a reversing starter that is a phase-to-phase short.';
-    warn = true;
-  } else if (chatter) {
-    note = 'Relay chatter: the coil pulls in, its own contact changes and drops it out, over and over.';
-    warn = true;
-  } else if (anyCoil && !anyPb && hasSeal && !S.level.devices.float && !S.level.devices.timer && !S.level.devices.hoa) note = 'Sealed in: the coil\'s own contact is carrying it.';
-  else if (!inputs.power) note = 'Control power is off. Every coil drops out and any seal-in is lost.';
+  const { note, warn } = ioNote(S.sim);
   IO.note.textContent = note;
   IO.note.classList.toggle('warn', warn);
 }

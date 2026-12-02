@@ -35,7 +35,7 @@ describe('WO11-WO22 structure', () => {
     for (const l of NEW.filter((x) => x.kind === 'concept')) {
       const sentences = l.lesson!.join(' ').split(/(?<=[.!?])\s+/).length;
       expect(sentences, `L${l.id}`).toBeGreaterThanOrEqual(2);
-      expect(sentences, `L${l.id}`).toBeLessThanOrEqual(5);
+      expect(sentences, `L${l.id}`).toBeLessThanOrEqual(6); // WO11 lesson is 6 after the E-stop/lamp clarification
     }
     for (const l of NEW) {
       const all = [l.title, ...(l.lesson ?? []), l.watchOut, l.symptom, l.task, l.takeaway, ...l.requirements, ...l.hints, ...(l.newSyms ?? []).map((n) => n.meaning)].join(' ');
@@ -257,6 +257,10 @@ describe('on-delay timer', () => {
     go(w, 'press PB1', 'release PB1', 'wait 6');
     expect(w.outputs.M1).toBe(true);
     expect(w.outputs.M2).toBe(false);
+    go(w, 'press PB2', 'release PB2');
+    expect(w.outputs.M1).toBe(false);
+    expect(w.outputs.M2).toBe(true); // NCTO closes again once TR drops
+    expect(l.watchOut).toMatch(/closes again and M2 restarts/);
     expect(verifyRaw(l, withFill(l, { tr: 'TR_NCTO' })).ok).toBe(false);
   });
   it('M1 NO in the timed slot starts M2 at once with M1 (no delay) and fails verify', () => {
