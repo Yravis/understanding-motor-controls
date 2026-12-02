@@ -386,7 +386,7 @@ export const NEW_LEVELS: LevelDef[] = [
     bin: ['ES1_NC', 'ES1_NO', 'PB2_STOP_NC'],
     devices: { pbs: ['PB1', 'PB2'], ols: ['OL'], ss: false, estop: true },
     tests: [REST({ M: false, PL1: false }), ...sealTests, ...olTests, ...estopTests],
-    takeaway: 'The E-stop is NC and maintained, in series ahead of the whole control circuit. Pulling it out only re-arms the circuit; START still has to be pressed.',
+    takeaway: 'The E-stop is NC and maintained, in series in the motor\'s control circuit. Pulling it out only re-arms the circuit; START still has to be pressed.',
     hints: [
       'Which contact must pass current in normal running, and be forced open when someone slams the button?',
       'The empty slot is in series with STOP. It needs the E-stop contact that is closed while the button is pulled out.',
