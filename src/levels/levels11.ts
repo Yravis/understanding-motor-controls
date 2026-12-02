@@ -358,7 +358,7 @@ export const NEW_LEVELS: LevelDef[] = [
     id: 11,
     title: 'Emergency Stop',
     kind: 'concept',
-    topic: 'Maintained E-stop, NC, in series ahead of everything',
+    topic: 'Maintained E-stop, NC, in series with the starter coil',
     lesson: [
       'An emergency stop is a red mushroom-head pushbutton with an NC contact. Unlike STOP, it is maintained: once pushed it latches open until someone pulls or twists it out. It sits in series with the starter coil so it can always drop the motor. A RUN lamp on its own L1–L2 rung is not in the E-stop path; it goes dark because the coil drops.',
       'Because this is three-wire control, resetting the E-stop does not restart the motor: someone has to press START. (On real machines E-stops are often wired through a safety relay; this print shows the basic series connection.)',
