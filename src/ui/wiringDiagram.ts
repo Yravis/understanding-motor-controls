@@ -288,6 +288,120 @@ function trunkValues(a: AbsTerm, b: AbsTerm, along: 'x' | 'y'): number[] {
   return out;
 }
 
+/** Centerline separation required between parallel conductors. A right-angle crossing is not parallel. */
+const LANE = 6;
+const OVERLAP_EXTENT = 8;
+
+interface Run {
+  pts: { x: number; y: number }[];
+  a: string;
+  b: string;
+}
+
+/**
+ * Parallel overlap of two axis-aligned segments.
+ * `sep` is centerline to centerline. `extent` is how far their projections overlap.
+ * Perpendicular crossings return null.
+ */
+function parallelPair(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+): { sep: number; extent: number; horiz: boolean; lo: number; hi: number; at: number } | null {
+  const aHoriz = Math.abs(by - ay) <= Math.abs(bx - ax);
+  const bHoriz = Math.abs(dy - cy) <= Math.abs(dx - cx);
+  if (aHoriz !== bHoriz) return null;
+  if (aHoriz) {
+    if (Math.abs(by - ay) > 1 || Math.abs(dy - cy) > 1) return null;
+    const sep = Math.abs(ay - cy);
+    const a0 = Math.min(ax, bx);
+    const a1 = Math.max(ax, bx);
+    const b0 = Math.min(cx, dx);
+    const b1 = Math.max(cx, dx);
+    const lo = Math.max(a0, b0);
+    const hi = Math.min(a1, b1);
+    if (hi - lo <= 0) return null;
+    return { sep, extent: hi - lo, horiz: true, lo, hi, at: (ay + cy) / 2 };
+  }
+  if (Math.abs(bx - ax) > 1 || Math.abs(dx - cx) > 1) return null;
+  const sep = Math.abs(ax - cx);
+  const a0 = Math.min(ay, by);
+  const a1 = Math.max(ay, by);
+  const b0 = Math.min(cy, dy);
+  const b1 = Math.max(cy, dy);
+  const lo = Math.max(a0, b0);
+  const hi = Math.min(a1, b1);
+  if (hi - lo <= 0) return null;
+  return { sep, extent: hi - lo, horiz: false, lo, hi, at: (ax + cx) / 2 };
+}
+
+/** Length of [lo, hi] that is not within one stub of a screw both wires land on. */
+function extentBeyondScrews(lo: number, hi: number, horiz: boolean, at: number, screws: { x: number; y: number }[]): number {
+  let parts: [number, number][] = [[lo, hi]];
+  for (const s of screws) {
+    const along = horiz ? s.x : s.y;
+    const across = horiz ? s.y : s.x;
+    if (Math.abs(across - at) > STUB) continue;
+    const c0 = along - STUB;
+    const c1 = along + STUB;
+    const next: [number, number][] = [];
+    for (const [a, b] of parts) {
+      if (c1 <= a || c0 >= b) {
+        next.push([a, b]);
+        continue;
+      }
+      if (c0 > a) next.push([a, Math.min(c0, b)]);
+      if (c1 < b) next.push([Math.max(c1, a), b]);
+    }
+    parts = next;
+  }
+  return parts.reduce((sum, [a, b]) => sum + Math.max(0, b - a), 0);
+}
+
+/**
+ * Smallest centerline gap between parallel runs that share at least 8 px
+ * outside a screw they both land on. Infinity when no such run exists.
+ */
+export function minParallelSeparation(runs: Run[], screws: { id: string; x: number; y: number }[]): number {
+  let best = Infinity;
+  for (let i = 0; i < runs.length; i++) {
+    for (let j = i + 1; j < runs.length; j++) {
+      const shared = screws.filter((s) => (s.id === runs[i].a || s.id === runs[i].b) && (s.id === runs[j].a || s.id === runs[j].b));
+      const pi = runs[i].pts;
+      const pj = runs[j].pts;
+      for (let a = 0; a < pi.length - 1; a++) {
+        for (let b = 0; b < pj.length - 1; b++) {
+          const pair = parallelPair(pi[a].x, pi[a].y, pi[a + 1].x, pi[a + 1].y, pj[b].x, pj[b].y, pj[b + 1].x, pj[b + 1].y);
+          if (!pair) continue;
+          const outside = extentBeyondScrews(pair.lo, pair.hi, pair.horiz, pair.at, shared);
+          if (outside < OVERLAP_EXTENT) continue;
+          best = Math.min(best, pair.sep);
+        }
+      }
+    }
+  }
+  return best;
+}
+
+function overlapsLaid(pts: { x: number; y: number }[], prior: Run[], screws: { id: string; x: number; y: number }[], a: string, b: string): boolean {
+  for (const other of prior) {
+    const shared = screws.filter((s) => (s.id === a || s.id === b) && (s.id === other.a || s.id === other.b));
+    for (let i = 0; i < pts.length - 1; i++) {
+      for (let j = 0; j < other.pts.length - 1; j++) {
+        const pair = parallelPair(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, other.pts[j].x, other.pts[j].y, other.pts[j + 1].x, other.pts[j + 1].y);
+        if (!pair || pair.sep >= LANE) continue;
+        if (extentBeyondScrews(pair.lo, pair.hi, pair.horiz, pair.at, shared) >= OVERLAP_EXTENT) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Longest stretch of this path that is not running along a wire already drawn. A crossing is only one point. */
 function longestClearRun(pts: { x: number; y: number }[], others: { x: number; y: number }[][]): number {
   if (!others.length || pts.length < 2) return Infinity;
@@ -319,9 +433,8 @@ function longestClearRun(pts: { x: number; y: number }[], others: { x: number; y
 function route(
   a: AbsTerm,
   b: AbsTerm,
-  lane: number,
   screws: { id: string; x: number; y: number }[],
-  prior: { x: number; y: number }[][],
+  prior: Run[],
   boxes: Rect[],
   board: { w: number; h: number },
   devices: DevGeom[],
@@ -331,6 +444,13 @@ function route(
   stubs: StubSeg[],
 ): { x: number; y: number }[] {
   const own = new Set([a.id, b.id]);
+  const gap = Math.hypot(a.x - b.x, a.y - b.y);
+  const opposite =
+    (horizExit(a.side) && horizExit(b.side) && a.side !== b.side && Math.abs(a.y - b.y) < 2) ||
+    (!horizExit(a.side) && !horizExit(b.side) && a.side !== b.side && Math.abs(a.x - b.x) < 2);
+  // Two aligned screws closer than a pair of stubs: one straight lead, no C-jog.
+  if (opposite && gap < STUB * 2) return [a, b];
+
   const A = stub(a, STUB);
   const B = stub(b, STUB);
   const candidates: { x: number; y: number }[][] = [];
@@ -346,20 +466,46 @@ function route(
   if (!horizExit(a.side) && !horizExit(b.side) && Math.abs(a.x - b.x) < 2) consider([a, b]);
   if (horizExit(a.side) && horizExit(b.side) && Math.abs(a.y - b.y) < 2) consider([a, b]);
 
-  const xs = [...trunkValues(a, b, 'x'), ...channels(devices, wires, terms, 'x', board.w)];
-  const ys = [...trunkValues(a, b, 'y'), ...channels(devices, wires, terms, 'y', board.h)];
-  if (horizExit(a.side) && horizExit(b.side)) {
-    for (const x of xs) consider([a, A, { x, y: A.y }, { x, y: B.y }, B, b]);
-    for (const y of ys) consider([a, A, { x: A.x, y }, { x: B.x, y }, B, b]);
-  } else if (!horizExit(a.side) && !horizExit(b.side)) {
-    for (const y of ys) consider([a, A, { x: A.x, y }, { x: B.x, y }, B, b]);
-    for (const x of xs) consider([a, A, { x, y: A.y }, { x, y: B.y }, B, b]);
-  } else {
-    consider([a, A, { x: horizExit(a.side) ? B.x : A.x, y: horizExit(a.side) ? A.y : B.y }, B, b]);
-    consider([a, A, { x: horizExit(a.side) ? A.x : B.x, y: horizExit(a.side) ? B.y : A.y }, B, b]);
-    for (const x of xs) consider([a, A, { x, y: A.y }, { x, y: B.y }, B, b]);
-    for (const y of ys) consider([a, A, { x: A.x, y }, { x: B.x, y }, B, b]);
-  }
+  const uniq = (ns: number[]) => ns.filter((n, i) => ns.findIndex((m) => Math.abs(m - n) < 4) === i);
+  const xs = uniq([...trunkValues(a, b, 'x'), ...channels(devices, wires, terms, 'x', board.w)]);
+  const ys = uniq([...trunkValues(a, b, 'y'), ...channels(devices, wires, terms, 'y', board.h)]);
+  const addX = (x: number, oyA: number, oyB: number) =>
+    consider([a, A, { x: A.x, y: A.y + oyA }, { x, y: A.y + oyA }, { x, y: B.y + oyB }, { x: B.x, y: B.y + oyB }, B, b]);
+  const addY = (y: number, oxA: number, oxB: number) =>
+    consider([a, A, { x: A.x + oxA, y: A.y }, { x: A.x + oxA, y }, { x: B.x + oxB, y }, { x: B.x + oxB, y: B.y }, B, b]);
+  const pairs: [number, number][] = [
+    [0, 0],
+    [14, 0], [-14, 0], [0, 14], [0, -14],
+    [14, 14], [-14, -14], [14, -14], [-14, 14],
+    [22, 0], [0, 22], [-22, 0], [0, -22],
+  ];
+  const fan = (values: number[], alongX: boolean, jog: boolean) => {
+    for (const v of values) {
+      for (const [oA, oB] of pairs) {
+        if (!jog && (oA !== 0 || oB !== 0)) continue;
+        if (alongX) addX(v, oA, oB);
+        else addY(v, oA, oB);
+      }
+    }
+  };
+  const fill = (jog: boolean) => {
+    candidates.length = 0;
+    seen.clear();
+    if (!horizExit(a.side) && !horizExit(b.side) && Math.abs(a.x - b.x) < 2) consider([a, b]);
+    if (horizExit(a.side) && horizExit(b.side) && Math.abs(a.y - b.y) < 2) consider([a, b]);
+    if (horizExit(a.side) && horizExit(b.side)) {
+      fan(xs, true, jog);
+      fan(ys, false, jog);
+    } else if (!horizExit(a.side) && !horizExit(b.side)) {
+      fan(ys, false, jog);
+      fan(xs, true, jog);
+    } else {
+      consider([a, A, { x: horizExit(a.side) ? B.x : A.x, y: horizExit(a.side) ? A.y : B.y }, B, b]);
+      consider([a, A, { x: horizExit(a.side) ? A.x : B.x, y: horizExit(a.side) ? B.y : A.y }, B, b]);
+      fan(xs, true, jog);
+      fan(ys, false, jog);
+    }
+  };
 
   const landings = [a, b];
   const length = (pts: { x: number; y: number }[]) => {
@@ -367,33 +513,27 @@ function route(
     for (let i = 1; i < pts.length; i++) n += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
     return n;
   };
-  const ranked = candidates
-    .map((pts) => {
+  const choose = () => {
+    let best: { pts: { x: number; y: number }[]; len: number; sep: number; c: number } | null = null;
+    for (const pts of candidates) {
+      if (pts.length < 2) continue;
+      if (overlapsLaid(pts, prior, screws, a.id, b.id)) continue;
+      if (entersBox(pts, boxes, landings, 3)) continue;
+      if (foreignRowApproach(pts, screws, own)) continue;
       const clear = obstacleClearance(pts, own, screws, handles, stubs);
-      return {
-        pts,
-        len: length(pts),
-        c: clear.screw,
-        handle: clear.handle,
-        stub: clear.stub,
-        sep: longestClearRun(pts, prior),
-        // A few px of halo, so the stroke does not sit on the device outline.
-        box: entersBox(pts, boxes, landings, 3) ? 1 : 0,
-        row: foreignRowApproach(pts, screws, own) ? 1 : 0,
-      };
-    })
-    .filter((r) => r.pts.length >= 2);
-  // Stay out of the boxes, clear of other screws, handles, and stubs, and don't
-  // run along a screw row the wire does not land on. Among those, take the short paths.
-  const clean = ranked.filter((r) => r.box === 0 && r.row === 0 && r.c >= CLEAR && r.handle >= EDGE && r.stub >= EDGE);
-  const roomy = clean.filter((r) => r.sep >= 24);
-  const base = (roomy.length ? roomy : clean).slice();
-  base.sort((p, q) => p.len - q.len || q.sep - p.sep || q.c - p.c);
-  if (!base.length) return simplify([a, A, B, b]);
-  const shortest = base[0].len;
-  const near = base.filter((r) => r.len <= shortest + 80);
-  const usable = near.length ? near : base;
-  return usable[Math.min(lane, usable.length - 1)].pts;
+      if (clear.screw < CLEAR || clear.handle < EDGE || clear.stub < EDGE) continue;
+      const len = length(pts);
+      const sep = longestClearRun(pts, prior.map((p) => p.pts));
+      if (!best || len < best.len || (len === best.len && sep > best.sep)) best = { pts, len, sep, c: clear.screw };
+    }
+    return best?.pts ?? null;
+  };
+  // A free trunk with no jog is the common case. Fan into lanes only when that trunk is taken.
+  fill(false);
+  const direct = choose();
+  if (direct) return direct;
+  fill(true);
+  return choose() ?? simplify([a, A, B, b]);
 }
 
 /**
@@ -585,22 +725,6 @@ export function wiringLayout(spec: WiringSpec, wires: Wire[]): WiringLayout {
   const screws = [...terms.values()].map((t) => ({ id: t.id, x: t.x, y: t.y }));
   const boxes: Rect[] = spec.devices.map((d) => ({ x: d.x, y: d.y, w: d.w, h: d.h }));
   const glyphs = glyphBoxes(spec.devices);
-  const groups = new Map<string, Wire[]>();
-  for (const w of wires) {
-    const a = terms.get(w.a);
-    const b = terms.get(w.b);
-    if (!a || !b) continue;
-    const key =
-      horizExit(a.side) && horizExit(b.side)
-        ? `h${a.side === b.side ? a.side : 'g'}${Math.round((a.y + b.y) / 40)}`
-        : `v${Math.round((a.x + b.x) / 40)}`;
-    const list = groups.get(key) ?? [];
-    list.push(w);
-    groups.set(key, list);
-  }
-  const laneOf = new Map<string, number>();
-  for (const list of groups.values()) list.forEach((w, i) => laneOf.set(w.id, i));
-
   const handles = endHandles(wires, terms);
   const stubs: StubSeg[] = [];
   const stubSeen = new Set<string>();
@@ -620,20 +744,7 @@ export function wiringLayout(spec: WiringSpec, wires: Wire[]): WiringLayout {
     const a = terms.get(w.a);
     const b = terms.get(w.b);
     if (!a || !b) continue;
-    const pts = route(
-      a,
-      b,
-      laneOf.get(w.id) ?? 0,
-      screws,
-      laid.map((p) => p.pts),
-      boxes,
-      spec.board,
-      spec.devices,
-      wires,
-      terms,
-      handles,
-      stubs,
-    );
+    const pts = route(a, b, screws, laid.map((p) => ({ pts: p.pts, a: p.a, b: p.b })), boxes, spec.board, spec.devices, wires, terms, handles, stubs);
     laid.push({ id: w.id, num: w.num, a: w.a, b: w.b, pts });
   }
   const labelRects: Rect[] = [];

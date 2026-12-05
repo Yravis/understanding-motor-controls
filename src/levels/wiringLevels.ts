@@ -705,7 +705,7 @@ export const WIRING_LEVELS: LevelDef[] = [
       'Look at 21 and 22 on each contactor. The wire to the other coil should leave 22, not 21.',
     ],
     wiring: spec({
-      board: { w: 900, h: 640 },
+      board: { w: 920, h: 640 },
       devices: [
         cp(270, 8),
         station('S1', 'STATION', 16, 96, [
@@ -763,7 +763,7 @@ export const WIRING_LEVELS: LevelDef[] = [
           kind: 'motor',
           name: 'MOTOR',
           sub: 'T leads',
-          x: 744,
+          x: 756,
           y: 150,
           w: 150,
           h: 360,

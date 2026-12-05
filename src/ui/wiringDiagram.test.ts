@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyMoves } from '../engine/wiring';
 import { WIRING_LEVELS } from '../levels/wiringLevels';
-import { glyphBoxes, screwLabelBoxes, starterInterior, wiringLayout, type TextBox } from './wiringDiagram';
+import { glyphBoxes, minParallelSeparation, screwLabelBoxes, starterInterior, wiringLayout, type TextBox } from './wiringDiagram';
 
 function overlap(a: TextBox, b: TextBox): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
@@ -246,6 +246,35 @@ describe('wiring geometry', () => {
         expect(d, `wire ${lab.num} label is ${d.toFixed(1)} px from wire ${p.id}`).toBeGreaterThanOrEqual(18);
       }
       placed.push({ id: lab.id, x: lab.x, y: lab.y, w: 0, h: 0 });
+    }
+  });
+
+  it.each(states)('WO$id $name: parallel conductors keep their own lane', ({ id, name, wires }) => {
+    const spec = WIRING_LEVELS.find((l) => l.id === id)!.wiring!;
+    const layout = wiringLayout(spec, wires);
+    const sep = minParallelSeparation(layout.wires, layout.screws);
+    expect(sep, `WO${id} ${name} parallel separation ${Number.isFinite(sep) ? sep.toFixed(1) : 'none'} px`).toBeGreaterThanOrEqual(6);
+  });
+
+  it('aligned screws closer than two stubs are one straight lead', () => {
+    const opposite = (a: string, b: string) =>
+      (a === 'n' && b === 's') || (a === 's' && b === 'n') || (a === 'e' && b === 'w') || (a === 'w' && b === 'e');
+    for (const l of WIRING_LEVELS) {
+      const spec = l.wiring!;
+      const located = new Map<string, { x: number; y: number; side: string }>();
+      for (const d of spec.devices) for (const t of d.terms) located.set(t.id, { x: d.x + t.x, y: d.y + t.y, side: t.side });
+      for (const wires of [spec.startWires, spec.refWires, applyMoves(spec.startWires, spec.fix)]) {
+        const layout = wiringLayout(spec, wires);
+        for (const w of layout.wires) {
+          const a = located.get(w.a);
+          const b = located.get(w.b);
+          if (!a || !b || !opposite(a.side, b.side)) continue;
+          const aligned = a.side === 'n' || a.side === 's' ? Math.abs(a.x - b.x) < 2 : Math.abs(a.y - b.y) < 2;
+          const gap = Math.hypot(a.x - b.x, a.y - b.y);
+          if (!aligned || gap >= 36) continue;
+          expect(w.pts.length, `WO${l.id} ${w.id} jogs across a ${gap.toFixed(0)} px gap`).toBe(2);
+        }
+      }
     }
   });
 
