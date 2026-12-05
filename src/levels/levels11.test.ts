@@ -25,9 +25,9 @@ function runSymptom(l: LevelDef, t: TestDef) {
 }
 
 describe('WO11-WO22 structure', () => {
-  const NEW = LEVELS.filter((l) => l.id >= 11);
+  const NEW = LEVELS.filter((l) => l.id >= 11 && l.id <= 22);
   it('adds work orders 11 to 22 after the original ten', () => {
-    expect(LEVELS.map((l) => l.id)).toEqual(Array.from({ length: 22 }, (_, i) => i + 1));
+    expect(LEVELS.filter((l) => l.id <= 22).map((l) => l.id)).toEqual(Array.from({ length: 22 }, (_, i) => i + 1));
     expect(NEW.filter((l) => l.kind === 'practice').map((l) => l.id)).toEqual([15, 19, 20, 21, 22]);
     expect(NEW.filter((l) => l.kind === 'concept').map((l) => l.id)).toEqual([11, 12, 13, 14, 16, 17, 18]);
   });

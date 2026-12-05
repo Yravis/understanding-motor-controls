@@ -49,6 +49,7 @@ button { font: inherit; color: inherit; }
 /* ---------- the print ---------- */
 .paper { flex: 1; min-height: 0; background: var(--paper); background-image: linear-gradient(#0000000a 1px, transparent 1px), linear-gradient(90deg, #0000000a 1px, transparent 1px); background-size: 24px 24px; display: flex; align-items: safe center; justify-content: safe center; padding: 8px 12px; overflow-x: hidden; overflow-y: auto; }
 .paper svg.print { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
+.paper svg.print.wiring { width: 100%; height: auto; max-height: 100%; }
 svg.print { font-family: var(--mono); }
 svg.print .w { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 svg.print .w.live { stroke: var(--live); stroke-width: 3.2; }
@@ -228,6 +229,49 @@ svg.print .slot.reject .hit { animation: rej 0.5s ease-out 1; }
 .refgrid .symrow { margin: 0; padding: 6px; border: 1px solid var(--line); border-radius: 6px; }
 .refgrid .symrow .card { width: 80px; height: 98px; cursor: default; box-shadow: none; }
 .refgrid .meaning b { display: block; }
+
+/* ---------- wiring diagram ---------- */
+.viewtoggle { margin-left: auto; display: inline-flex; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 6px; overflow: hidden; flex: none; }
+.viewtoggle[hidden] { display: none; }
+.viewtoggle button { background: transparent; color: #fff; border: 0; padding: 3px 10px; cursor: pointer; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.viewtoggle button + button { border-left: 1px solid rgba(255, 255, 255, 0.35); }
+.viewtoggle button.on { background: #fff; color: var(--slate); }
+.workspace.wiring .bin-panel { height: auto; }
+.workspace.wiring .bin { display: none; }
+.wire-help { display: flex; gap: 10px; align-items: center; padding: 8px 12px; }
+.wire-help[hidden] { display: none; }
+.wire-help p { margin: 0; flex: 1; font-size: 13px; color: var(--ink); }
+.mini { background: #fff; border: 1px solid #98a4b5; border-radius: 6px; padding: 5px 10px; cursor: pointer; font-weight: 700; white-space: nowrap; }
+.mini:hover { border-color: var(--accent); }
+.mini.on { background: var(--slate); color: #fff; border-color: var(--slate); }
+svg.print.wiring .devbox { fill: #fff; stroke: var(--ink); stroke-width: 1.6; }
+svg.print.wiring .devtitle { font-family: var(--sans); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; fill: var(--ink); paint-order: stroke fill; stroke: #fff; stroke-width: 4px; }
+svg.print.wiring .devsub { font-family: var(--sans); font-size: 11px; fill: #667085; paint-order: stroke fill; stroke: #fff; stroke-width: 4px; }
+.disclosure { margin: 8px 0 4px; background: #f4f6f8; border-left: 4px solid #667085; padding: 8px 11px; border-radius: 4px; font-size: 13.5px; }
+svg.print.wiring .devsub.hot { fill: var(--live); font-weight: 700; }
+svg.print.wiring .dev path, svg.print.wiring .pole path { fill: none; stroke: var(--ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+svg.print.wiring .coilfill { fill: #fff; stroke: var(--ink); stroke-width: 2; }
+svg.print.wiring .coilfill.on { fill: var(--live-fill); stroke: var(--live); }
+svg.print.wiring .coiltag { font-size: 13px; font-weight: 700; fill: var(--ink); }
+svg.print.wiring .lamp { fill: #fff; stroke: var(--ink); stroke-width: 2; }
+svg.print.wiring .lamp.on { fill: var(--lamp); stroke: var(--lamp); }
+svg.print.wiring .rays.on { stroke: var(--lamp); }
+svg.print.wiring .screw { fill: #fff; stroke: var(--ink); stroke-width: 1.8; }
+svg.print.wiring .screwg.over .screw { stroke: var(--accent); fill: #e7f0fb; }
+svg.print.wiring .termhit { fill: transparent; cursor: pointer; }
+svg.print.wiring .termlab { font-size: 11px; font-weight: 700; fill: var(--ink); }
+svg.print.wiring .wire { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+svg.print.wiring .wire.live { stroke: var(--live); stroke-width: 3; }
+svg.print.wiring .wire.short { stroke: var(--warn); stroke-width: 3.2; }
+svg.print.wiring .wire.locked { stroke: #8b95a3; stroke-width: 1.5; }
+svg.print.wiring .wire.picked { stroke: var(--accent); stroke-width: 3.2; }
+svg.print.wiring .wire.flash { stroke: #f59f00; stroke-width: 3.4; animation: flashwire 0.7s ease-in-out 4; }
+svg.print.wiring .wire.dragging { opacity: 0.35; }
+svg.print.wiring .wire.rubber { stroke: var(--accent); stroke-width: 2.4; stroke-dasharray: 5 4; pointer-events: none; }
+svg.print.wiring .wirehit { fill: none; stroke: transparent; stroke-width: 12; cursor: pointer; }
+svg.print.wiring .wend { fill: #fff; stroke: var(--accent); stroke-width: 1.6; cursor: grab; }
+svg.print.wiring.dragging .wend, svg.print.wiring.dragging .wirehit { pointer-events: none; }
+@keyframes flashwire { 50% { stroke-width: 5; } }
 
 @media (max-height: 820px) {
   .bin-panel { height: 170px; }

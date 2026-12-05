@@ -1,6 +1,7 @@
 import type { Rung } from '../engine/types';
 import type { LevelDef } from './types';
 import { NEW_LEVELS } from './levels11';
+import { WIRING_LEVELS } from './wiringLevels';
 import { REST, empty, lock, olTests, par, plant, s, sealTests, st, test } from './helpers';
 
 // ---------- the shared three-wire motor rung (WO#4 onward) ----------
@@ -584,7 +585,7 @@ const BASE_LEVELS: LevelDef[] = [
   },
 ];
 
-export const LEVELS: LevelDef[] = [...BASE_LEVELS, ...NEW_LEVELS];
+export const LEVELS: LevelDef[] = [...BASE_LEVELS, ...NEW_LEVELS, ...WIRING_LEVELS];
 
 export function levelById(id: number): LevelDef {
   const l = LEVELS.find((x) => x.id === id);

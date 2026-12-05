@@ -23,12 +23,17 @@
       <main class="workspace">
         <div class="col-main">
           <section class="panel print-panel">
-            <div class="panel-title"><span id="print-title">Elementary diagram</span><span class="panel-note" id="print-note"></span></div>
+            <div class="panel-title"><span id="print-title">Elementary diagram</span><span class="panel-note" id="print-note"></span><span class="viewtoggle" id="view-toggle" hidden><button type="button" id="view-wire" class="on">Wiring</button><button type="button" id="view-ladder">Ladder</button></span></div>
             <div class="paper" id="paper"></div>
             <div class="hintbar" id="hintbar" hidden></div>
           </section>
           <section class="panel bin-panel">
-            <div class="panel-title">Parts Bin <span class="panel-note">drag a symbol onto a dashed slot · drag it back here to remove · or tap a symbol, then tap a slot</span></div>
+            <div class="panel-title"><span id="bin-title">Parts Bin</span> <span class="panel-note" id="bin-note">drag a symbol onto a dashed slot · drag it back here to remove · or tap a symbol, then tap a slot</span></div>
+            <div class="wire-help" id="wire-help" hidden>
+              <p id="wire-help-text">Drag a numbered wire’s end onto another screw. Gray wires are the motor power circuit and stay put.</p>
+              <button type="button" class="mini" id="btn-add-wire">Add wire</button>
+              <button type="button" class="mini" id="btn-del-wire">Remove wire</button>
+            </div>
             <div class="bin" id="bin"></div>
           </section>
         </div>

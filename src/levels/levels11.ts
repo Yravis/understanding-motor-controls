@@ -27,7 +27,7 @@ const estopTests: TestDef[] = [
 ];
 
 /** Reversing starter tests (WO14, WO15, WO21). `extra` adds lamp expectations. */
-function reversingTests(lamps: boolean, estop: boolean): TestDef[] {
+export function reversingTests(lamps: boolean, estop: boolean): TestDef[] {
   const fwd = (on: boolean) => (lamps ? { F: on, PL3: on } : { F: on });
   const rev = (on: boolean) => (lamps ? { R: on, PL4: on } : { R: on });
   const tests: TestDef[] = [

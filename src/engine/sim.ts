@@ -16,6 +16,10 @@ export type Action =
 /** Simulated timer step. Timed contacts change at the first step boundary at or after the preset. */
 export const STEP_MS = 100;
 
+/** Plain-words line for a control-power dead short (L1 tied to L2 with no coil or lamp). */
+export const SHORT_TEXT =
+  'Dead short: control L1 is connected to control L2 with no coil or lamp in the path.';
+
 /** A live circuit: field-device inputs plus relay memory (coil states) and the on-delay timer. */
 export class Sim {
   inputs: Inputs = defaultInputs();
@@ -23,6 +27,8 @@ export class Sim {
   outputs: Outputs = noOutputs();
   chatter = false;
   interlockViolation = false;
+  /** Ladder circuits have no separate wire net, so a bolted control short cannot show up here. */
+  shorted = false;
   /** milliseconds TR has been energized (0 whenever TR is de-energized) */
   elapsedMs = 0;
 
@@ -138,14 +144,27 @@ export function sealedCoils(sim: Sim): string[] {
   return out;
 }
 
+/** Anything the I/O note can read. Wiring sims supply `sealedList` because they have no ladder slots. */
+export interface NoteSim {
+  shorted?: boolean;
+  interlockViolation: boolean;
+  chatter: boolean;
+  inputs: Inputs;
+  coils: CoilState;
+  /** wiring diagrams report seal-in themselves; ladder sims leave this unset */
+  sealedList?: () => string[];
+}
+
 /** The I/O panel's one-line status note (warnings win over the seal-in note). */
-export function ioNote(sim: Sim): { note: string; warn: boolean } {
+export function ioNote(sim: NoteSim): { note: string; warn: boolean } {
+  if (sim.shorted) return { note: SHORT_TEXT, warn: true };
   if (sim.interlockViolation)
     return { note: 'F and R were both energized: on a reversing starter that is a phase-to-phase short.', warn: true };
   if (sim.chatter)
     return { note: 'Relay chatter: the coil pulls in, its own contact changes and drops it out, over and over.', warn: true };
   const anyPb = Object.values(sim.inputs.pb).some(Boolean);
-  if (!anyPb && sealedCoils(sim).length) return { note: "Sealed in: the coil's own contact is carrying it.", warn: false };
+  const sealed = sim.sealedList ? sim.sealedList() : sealedCoils(sim as Sim);
+  if (!anyPb && sealed.length) return { note: "Sealed in: the coil's own contact is carrying it.", warn: false };
   if (!sim.inputs.power) return { note: 'Control power is off. Every coil drops out and any seal-in is lost.', warn: false };
   return { note: '', warn: false };
 }
