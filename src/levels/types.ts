@@ -1,3 +1,4 @@
+import type { WiringSpec } from '../engine/wiring';
 import type { Node, OutputId, RungItem, SlotDef } from '../engine/types';
 
 export interface Step {
@@ -49,8 +50,13 @@ export interface LevelDef {
   /** observed-behaviour check for practice symptoms (run on the faulted starting circuit) */
   symptomCheck?: TestDef;
   takeaway: string;
-  /** [vague, closer] — the third hint is generated from the reference card */
+  /** [vague, closer] — the third hint is generated from the reference card or the wiring fix */
   hints: [string, string];
+  /**
+   * Connection diagram for a "fix the wiring" work order.
+   * `mode: 'build'` is reserved for a later "wire it yourself" level (devices mounted, control wires absent).
+   */
+  wiring?: WiringSpec;
 }
 
 export type { Node };

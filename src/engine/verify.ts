@@ -2,13 +2,16 @@ import type { LevelDef, Step, TestDef } from '../levels/types';
 import { CARDS, OUTPUT_LABEL, PB_LABEL, specKey } from './cards';
 import { OUTPUT_IDS, type Circuit } from './circuit';
 import { mulberry32 } from './rng';
-import { Sim, type Action } from './sim';
-import { flattenRungs, type HoaPos, type OutputId, type SlotFill } from './types';
+import { SHORT_TEXT, Sim, type Action } from './sim';
+import { flattenRungs, type HoaPos, type OutputId, type Outputs, type SlotFill } from './types';
 
 const OUTPUTS: OutputId[] = OUTPUT_IDS;
 const isLight = (o: OutputId) => o.startsWith('PL');
 
 export const VIOLATION_TEXT = 'F and R were both energized — on a reversing starter that is a phase-to-phase short.';
+
+/** Re-export so wiring verify and tests share the one sentence. */
+export { SHORT_TEXT };
 
 /** Plain-words label per output for this level (lamp labels come from the level's own lamp cards). */
 export type Labels = Record<string, string>;
@@ -116,8 +119,17 @@ export interface Failure {
   text: string;
 }
 
-export function runTest(circuit: Circuit, t: TestDef, labels: Labels = OUTPUT_LABEL): Failure | null {
-  const sim = new Sim(circuit);
+/** Ladder sim or wiring sim: enough to replay a test and compare behavior. */
+export interface BehaviorProbe {
+  outputs: Outputs;
+  chatter: boolean;
+  interlockViolation: boolean;
+  shorted: boolean;
+  apply(a: Action): void;
+}
+
+export function runProbe(make: () => BehaviorProbe, t: TestDef, labels: Labels = OUTPUT_LABEL): Failure | null {
+  const sim = make();
   const done: Action[] = [];
   let prev = { ...sim.outputs };
   for (const step of t.steps) {
@@ -131,8 +143,12 @@ export function runTest(circuit: Circuit, t: TestDef, labels: Labels = OUTPUT_LA
   return null;
 }
 
+export function runTest(circuit: Circuit, t: TestDef, labels: Labels = OUTPUT_LABEL): Failure | null {
+  return runProbe(() => new Sim(circuit), t, labels);
+}
+
 function checkStep(
-  sim: Sim,
+  sim: BehaviorProbe,
   step: Step,
   prev: Record<OutputId, boolean>,
   done: Action[],
@@ -140,6 +156,7 @@ function checkStep(
   labels: Labels,
 ): Failure | null {
   const exp = step.expect;
+  if (sim.shorted) return { kind: 'test', title: name, text: `${describeActions(done)} ${SHORT_TEXT}` };
   if (sim.interlockViolation) return { kind: 'test', title: name, text: `${describeActions(done)} ${VIOLATION_TEXT}` };
   if (!exp) return null;
   const lead = describeActions(done);
@@ -227,17 +244,19 @@ interface Mismatch {
   index: number;
   chatter: boolean;
   violation?: boolean;
+  short?: boolean;
   out?: OutputId;
   want?: boolean;
   got?: boolean;
 }
 
-function firstMismatch(player: Circuit, ref: Circuit, seq: Action[]): Mismatch | null {
-  const p = new Sim(player);
-  const r = new Sim(ref);
+function firstMismatch(makePlayer: () => BehaviorProbe, makeRef: () => BehaviorProbe, seq: Action[]): Mismatch | null {
+  const p = makePlayer();
+  const r = makeRef();
   for (let i = 0; i < seq.length; i++) {
     p.apply(seq[i]);
     r.apply(seq[i]);
+    if (p.shorted && !r.shorted) return { index: i, chatter: false, short: true };
     if (p.interlockViolation && !r.interlockViolation) return { index: i, chatter: false, violation: true };
     if (p.chatter) return { index: i, chatter: true };
     for (const o of OUTPUTS) {
@@ -247,14 +266,14 @@ function firstMismatch(player: Circuit, ref: Circuit, seq: Action[]): Mismatch |
   return null;
 }
 
-function shrink(player: Circuit, ref: Circuit, seq: Action[]): Action[] {
-  let cur = seq.slice(0, (firstMismatch(player, ref, seq)?.index ?? seq.length - 1) + 1);
+function shrink(makePlayer: () => BehaviorProbe, makeRef: () => BehaviorProbe, seq: Action[]): Action[] {
+  let cur = seq.slice(0, (firstMismatch(makePlayer, makeRef, seq)?.index ?? seq.length - 1) + 1);
   let changed = true;
   while (changed) {
     changed = false;
     for (let i = 0; i < cur.length; i++) {
       const trial = cur.slice(0, i).concat(cur.slice(i + 1));
-      const m = firstMismatch(player, ref, trial);
+      const m = firstMismatch(makePlayer, makeRef, trial);
       if (m) {
         cur = trial.slice(0, m.index + 1);
         changed = true;
@@ -265,17 +284,20 @@ function shrink(player: Circuit, ref: Circuit, seq: Action[]): Action[] {
   return cur;
 }
 
-export function stressTest(level: LevelDef, player: Circuit, ref: Circuit): Failure | null {
+/** Seeded stress test against any two sims that share this level's I/O devices. */
+export function stressProbes(level: LevelDef, makePlayer: () => BehaviorProbe, makeRef: () => BehaviorProbe): Failure | null {
   const rnd = mulberry32(STRESS_SEED);
   for (let n = 0; n < STRESS_SEQS; n++) {
     const seq = genSequence(level, rnd, STRESS_LEN);
-    if (!firstMismatch(player, ref, seq)) continue;
-    const small = shrink(player, ref, seq);
-    const m = firstMismatch(player, ref, small)!;
+    if (!firstMismatch(makePlayer, makeRef, seq)) continue;
+    const small = shrink(makePlayer, makeRef, seq);
+    const m = firstMismatch(makePlayer, makeRef, small)!;
     const lead = describeActions(small);
     let text: string;
     const labels = labelsFor(level);
-    if (m.violation) {
+    if (m.short) {
+      text = `${lead} ${SHORT_TEXT}`;
+    } else if (m.violation) {
       text = `${lead} ${VIOLATION_TEXT}`;
     } else if (m.chatter) {
       text = `${lead} The relay chattered (the circuit oscillates) where the reference circuit is steady.`;
@@ -286,6 +308,10 @@ export function stressTest(level: LevelDef, player: Circuit, ref: Circuit): Fail
     return { kind: 'stress', title: 'Stress test', text };
   }
   return null;
+}
+
+export function stressTest(level: LevelDef, player: Circuit, ref: Circuit): Failure | null {
+  return stressProbes(level, () => new Sim(player), () => new Sim(ref));
 }
 
 // ---------- full verify ----------

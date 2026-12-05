@@ -4,6 +4,9 @@ import { Sim } from '../engine/sim';
 import { circuitOf, parseAction, refFill, runTest, startFill, verifyRaw } from '../engine/verify';
 import { isGroup, type Rung, type SlotFill } from '../engine/types';
 import { LEVELS, levelById } from './levels';
+
+/** Ladder work orders. Wiring levels are checked in wiringLevels.test.ts. */
+const LADDER = LEVELS.filter((l) => !l.wiring);
 import type { LevelDef, TestDef } from './types';
 
 const withFill = (l: LevelDef, over: SlotFill): SlotFill => ({ ...refFill(l), ...over });
@@ -71,7 +74,7 @@ describe('level structure', () => {
     }
   });
 
-  it.each(LEVELS)('L$id: every card in the bin has a bin-visible distractor role (no ref card is locked-only)', (l) => {
+  it.each(LADDER)('L$id: every card in the bin has a bin-visible distractor role (no ref card is locked-only)', (l) => {
     expect(l.slots.some((s) => !s.locked)).toBe(true);
   });
 });
@@ -84,7 +87,7 @@ describe('every level: reference passes, faulted start fails', () => {
     expect(r.passed).toBe(l.tests.length);
   });
 
-  it.each(LEVELS)('L$id starting state fails', (l) => {
+  it.each(LADDER)('L$id starting state fails', (l) => {
     const r = verifyRaw(l, startFill(l));
     expect(r.ok).toBe(false);
     expect(r.failure).toBeTruthy();

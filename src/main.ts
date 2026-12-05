@@ -1,12 +1,15 @@
 import './style.css';
 import { CARDS, PB_LABEL, card, specKey } from './engine/cards';
 import { Sim, ioNote } from './engine/sim';
-import { circuitOf, verifyFill } from './engine/verify';
-import { isGroup, type OutputId, type SlotFill } from './engine/types';
+import { circuitOf, refFill, verifyFill } from './engine/verify';
+import { verifyWiring } from './engine/verifyWiring';
+import { WiringSim, circuitOfWires, cloneWires, firstWrongWire, type Wire } from './engine/wiring';
+import { isGroup, type Inputs, type OutputId, type SlotFill } from './engine/types';
 import { LEVELS } from './levels/levels';
 import type { LevelDef } from './levels/types';
 import { renderDiagram } from './ui/diagram';
 import { cardSVG } from './ui/symbols';
+import { renderWiring } from './ui/wiringDiagram';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -40,6 +43,8 @@ function save() {
 }
 
 // ---------------------------------------------------------------- state
+type PlaySim = Sim | WiringSim;
+
 const S = {
   idx: 0,
   solved: new Set<number>(),
@@ -49,9 +54,21 @@ const S = {
   sel: null as string | null,
   hint: 0,
   flash: null as string | null,
-  sim: null as unknown as Sim,
+  sim: null as unknown as PlaySim,
+  /** Ladder reference, kept in step with the I/O when the player is on a wiring diagram. */
+  refSim: null as Sim | null,
   held: new Set<string>(),
+  /** 'wiring' is the connection diagram; 'ladder' is the correct elementary print. */
+  view: 'wiring' as 'wiring' | 'ladder',
+  wires: [] as Wire[],
+  selWire: null as string | null,
+  /** null = not adding; '' = waiting for the first screw; otherwise the first screw's id. */
+  addFrom: null as string | null,
+  wireSeq: 1,
 };
+
+const cloneIn = (i: Inputs): Inputs => ({ ...i, pb: { ...i.pb }, ol: { ...i.ol } });
+const isWiring = () => !!S.level.wiring;
 
 const unlocked = (i: number) => i === 0 || S.solved.has(LEVELS[i - 1].id);
 
@@ -73,18 +90,39 @@ function loadLevel(i: number) {
   S.hint = 0;
   S.flash = null;
   S.held.clear();
+  S.view = 'wiring';
+  S.selWire = null;
+  S.addFrom = null;
+  S.wireSeq = 1;
+  S.wires = S.level.wiring ? cloneWires(S.level.wiring.startWires) : [];
   hideHint();
   rebuildSim();
   buildWO();
   buildIO();
   renderAll();
-  say(`Work order ${S.idx + 1}: ${S.level.title}. Drag symbols from the Parts Bin onto the dashed slots.`);
+  say(
+    isWiring()
+      ? `Work order ${S.level.id}: ${S.level.title}. Drag a wire end onto another terminal.`
+      : `Work order ${S.level.id}: ${S.level.title}. Drag symbols from the Parts Bin onto the dashed slots.`,
+  );
   save();
 }
 
-function rebuildSim() {
-  S.sim = new Sim(circuitOf(S.level, fillOf()));
-  S.held.clear();
+function rebuildSim(keep?: Inputs) {
+  if (S.level.wiring) {
+    S.sim = new WiringSim(circuitOfWires(S.level.wiring, S.wires, S.level.timerPreset));
+    S.refSim = new Sim(circuitOf(S.level, refFill(S.level)));
+    if (keep) {
+      S.sim.inputs = cloneIn(keep);
+      S.refSim.inputs = cloneIn(keep);
+      S.sim.refresh();
+      S.refSim.refresh();
+    }
+  } else {
+    S.sim = new Sim(circuitOf(S.level, fillOf()));
+    S.refSim = null;
+  }
+  if (!keep) S.held.clear();
 }
 
 // ---------------------------------------------------------------- status
@@ -109,17 +147,49 @@ function selectedSlot(): string | null {
   return null;
 }
 
+function termName(id: string): string {
+  for (const d of S.level.wiring?.devices ?? []) {
+    const t = d.terms.find((x) => x.id === id);
+    if (t) return t.name;
+  }
+  return id;
+}
+
 function renderPrint() {
+  const wiring = S.level.wiring;
+  $('view-toggle').hidden = !wiring;
+  document.querySelector('.workspace')?.classList.toggle('wiring', !!wiring);
+  if (wiring && S.view === 'wiring') {
+    const r = renderWiring({
+      spec: wiring,
+      wires: S.wires,
+      sim: S.sim as WiringSim,
+      selected: S.selWire,
+      flash: S.flash,
+    });
+    const paper = $('paper');
+    paper.innerHTML = r.svg;
+    const svg = paper.querySelector('svg') as SVGSVGElement;
+    svg.style.width = '100%';
+    svg.style.height = 'auto';
+    svg.style.maxHeight = '100%';
+    $('print-title').textContent = 'Wiring diagram';
+    $('print-note').textContent = 'Drag a wire end onto a screw · numbers match the ladder · gray wires are locked';
+    $('view-wire').classList.add('on');
+    $('view-ladder').classList.remove('on');
+    return;
+  }
+  const ladderSim: Sim = wiring ? S.refSim! : (S.sim as Sim);
   const movable = new Set(Object.entries(S.slotCard).filter(([, v]) => v).map(([k]) => k));
   const r = renderDiagram({
     level: S.level,
-    circuit: S.sim.circuit,
-    inp: S.sim.inputs,
-    coils: S.sim.coils,
-    outputs: S.sim.outputs,
+    circuit: ladderSim.circuit,
+    inp: ladderSim.inputs,
+    coils: ladderSim.coils,
+    outputs: ladderSim.outputs,
     movable,
-    flashSlot: S.flash,
-    selectedSlot: selectedSlot(),
+    flashSlot: wiring ? null : S.flash,
+    selectedSlot: wiring ? null : selectedSlot(),
   });
   const paper = $('paper');
   paper.innerHTML = r.svg;
@@ -128,11 +198,33 @@ function renderPrint() {
   svg.style.maxHeight = `${Math.round(r.height * 1.4)}px`;
   // dense prints scale down only so far; below this the panel scrolls vertically instead
   svg.style.minHeight = `${Math.round(r.height * 0.6)}px`;
-  const rungCount = S.level.rungs.reduce((a, r) => a + (isGroup(r) ? r.rungs.length : 1), 0);
-  $('print-note').textContent = `${rungCount} rung${rungCount > 1 ? 's' : ''} · control circuit between L1 and L2`;
+  const rungCount = S.level.rungs.reduce((a, item) => a + (isGroup(item) ? item.rungs.length : 1), 0);
+  $('print-title').textContent = wiring ? 'Reference ladder' : 'Elementary diagram';
+  $('print-note').textContent = wiring
+    ? 'Correct elementary diagram · these wire numbers are the ones on the wiring diagram'
+    : `${rungCount} rung${rungCount > 1 ? 's' : ''} · control circuit between L1 and L2`;
+  $('view-wire').classList.remove('on');
+  $('view-ladder').classList.add('on');
 }
 
 function renderBin() {
+  const help = $('wire-help');
+  const wiring = !!S.level.wiring;
+  help.hidden = !wiring;
+  $('bin-title').textContent = wiring ? 'Wiring' : 'Parts Bin';
+  $('bin-note').textContent = wiring
+    ? 'drag either end of a numbered wire · Add wire lands a new conductor on two screws'
+    : 'drag a symbol onto a dashed slot · drag it back here to remove · or tap a symbol, then tap a slot';
+  if (wiring) {
+    const sel = S.wires.find((w) => w.id === S.selWire);
+    const where = sel ? `${termName(sel.a)} → ${termName(sel.b)}` : 'nothing selected';
+    $('wire-help-text').textContent = sel
+      ? `Wire ${sel.num}${sel.locked ? ' (locked)' : ''}: ${where}`
+      : 'Drag a numbered wire’s end onto another screw. Gray wires feed the motor and stay put.';
+    ($('btn-add-wire') as HTMLButtonElement).classList.toggle('on', S.addFrom !== null);
+    ($('btn-del-wire') as HTMLButtonElement).disabled = !sel || !!sel.locked;
+    return;
+  }
   const placed = placedSet();
   const items = S.order.filter((id) => !placed.has(id));
   const bin = $('bin');
@@ -209,6 +301,11 @@ new MutationObserver(() => {
 
 function renderStatus() {
   $('sb-wo').textContent = `WORK ORDER #${String(S.level.id).padStart(4, '0')}${S.solved.has(S.level.id) ? ' ✓' : ''}`;
+  if (isWiring()) {
+    const n = S.wires.filter((w) => !w.locked).length;
+    $('sb-slots').textContent = `Control wires: ${n}`;
+    return;
+  }
   const f = fillOf();
   const n = S.level.slots.filter((s) => f[s.id]).length;
   $('sb-slots').textContent = `Slots filled: ${n}/${S.level.slots.length}`;
@@ -360,6 +457,7 @@ function buildIO() {
 
 function applyInput(a: Parameters<Sim['apply']>[0]) {
   S.sim.apply(a);
+  S.refSim?.apply(a);
   renderPrint();
   syncIO();
 }
@@ -538,6 +636,147 @@ function after(msg: string) {
   say(msg);
 }
 
+// ---------------------------------------------------------------- wiring diagram edits
+interface WireDrag {
+  id: string;
+  end: 'a' | 'b';
+}
+let wireDrag: WireDrag | null = null;
+
+function svgPoint(svg: SVGSVGElement, clientX: number, clientY: number): { x: number; y: number } {
+  const pt = svg.createSVGPoint();
+  pt.x = clientX;
+  pt.y = clientY;
+  const ctm = svg.getScreenCTM();
+  if (!ctm) return { x: 0, y: 0 };
+  const p = pt.matrixTransform(ctm.inverse());
+  return { x: p.x, y: p.y };
+}
+
+function paperSVG(): SVGSVGElement | null {
+  return $('paper').querySelector('svg');
+}
+
+function wiringDown(e: PointerEvent): boolean {
+  const t = e.target as Element;
+  const end = t.closest('[data-wend]') as SVGElement | null;
+  const wireEl = t.closest('[data-wire]') as SVGElement | null;
+  const term = t.closest('[data-term]') as SVGElement | null;
+  if (S.addFrom !== null) {
+    if (!term) return false;
+    e.preventDefault();
+    const id = term.dataset.term!;
+    if (S.addFrom === '') {
+      S.addFrom = id;
+      say(`New wire starts at ${termName(id)}. Click the screw for the other end.`);
+      return true;
+    }
+    if (S.addFrom === id) {
+      say('Pick a different screw for the other end.', true);
+      return true;
+    }
+    const used = S.wires.map((w) => Number(w.num)).filter((n) => Number.isFinite(n));
+    const num = String(Math.max(0, ...used) + 1);
+    const wid = `add${S.wireSeq++}`;
+    S.wires = [...S.wires, { id: wid, a: S.addFrom, b: id, num }];
+    S.addFrom = null;
+    S.selWire = wid;
+    const keep = cloneIn(S.sim.inputs);
+    rebuildSim(keep);
+    renderAll();
+    say(`Added wire ${num}, from ${termName(S.wires.find((w) => w.id === wid)!.a)} to ${termName(id)}.`);
+    return true;
+  }
+  if (end) {
+    const id = end.dataset.wend!;
+    const w = S.wires.find((x) => x.id === id);
+    if (!w || w.locked) {
+      say('That conductor is part of the motor circuit. It stays put.', true);
+      return true;
+    }
+    e.preventDefault();
+    wireDrag = { id, end: end.dataset.end as 'a' | 'b' };
+    const svg = paperSVG();
+    svg?.classList.add('dragging');
+    svg?.setPointerCapture(e.pointerId);
+    document.querySelectorAll(`[data-wire="${id}"]`).forEach((n) => n.classList.add('dragging'));
+    return true;
+  }
+  if (wireEl?.dataset.wire) {
+    const id = wireEl.dataset.wire;
+    const w = S.wires.find((x) => x.id === id);
+    if (!w) return false;
+    S.selWire = id;
+    S.sel = null;
+    renderAll();
+    say(w.locked ? `${w.num === 'line' ? 'Motor lead' : 'Wire ' + w.num} is locked.` : `Wire ${w.num} selected. Drag either blue end onto a screw, or remove it.`);
+    return true;
+  }
+  return false;
+}
+
+function moveWire(e: PointerEvent) {
+  if (!wireDrag) return;
+  const svg = paperSVG();
+  if (!svg) return;
+  const w = S.wires.find((x) => x.id === wireDrag!.id);
+  if (!w) return;
+  const fixedId = wireDrag.end === 'a' ? w.b : w.a;
+  const fixed = svg.querySelector(`[data-term="${CSS.escape(fixedId)}"] .screw`) as SVGCircleElement | null;
+  const p = svgPoint(svg, e.clientX, e.clientY);
+  const rubber = svg.querySelector('#wire-rubber');
+  if (fixed && rubber) rubber.setAttribute('d', `M${fixed.cx.baseVal.value} ${fixed.cy.baseVal.value} L${p.x} ${p.y}`);
+  svg.querySelectorAll('.screwg.over').forEach((n) => n.classList.remove('over'));
+  const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-term]');
+  hit?.classList.add('over');
+}
+
+function dropWire(e: PointerEvent) {
+  const drag = wireDrag;
+  wireDrag = null;
+  const svg = paperSVG();
+  svg?.classList.remove('dragging');
+  svg?.querySelector('#wire-rubber')?.setAttribute('d', '');
+  if (!drag) return;
+  const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-term]') as SVGElement | null;
+  const w = S.wires.find((x) => x.id === drag.id);
+  if (!w) return;
+  if (!hit) {
+    renderAll();
+    say('Drop the end on a terminal screw.');
+    return;
+  }
+  const to = hit.dataset.term!;
+  const other = drag.end === 'a' ? w.b : w.a;
+  if (to === other) {
+    renderAll();
+    say('A wire has to land on two different screws.', true);
+    return;
+  }
+  if (to === w[drag.end]) {
+    renderAll();
+    say('That end is already on that screw.');
+    return;
+  }
+  S.wires = S.wires.map((x) => (x.id === w.id ? { ...x, [drag.end]: to } : x));
+  S.selWire = w.id;
+  const keep = cloneIn(S.sim.inputs);
+  rebuildSim(keep);
+  renderAll();
+  say(`Landed wire ${w.num} on ${termName(to)}.`);
+}
+
+function removeSelectedWire() {
+  const w = S.wires.find((x) => x.id === S.selWire);
+  if (!w) return say('Select a wire first.', true);
+  if (w.locked) return say('That wire is locked.', true);
+  S.wires = S.wires.filter((x) => x.id !== w.id);
+  S.selWire = null;
+  rebuildSim(cloneIn(S.sim.inputs));
+  renderAll();
+  say(`Removed wire ${w.num}.`);
+}
+
 // ---------------------------------------------------------------- pointer handling (drag, click-to-select)
 interface Press {
   inst: string | null;
@@ -564,7 +803,8 @@ function clearOver() {
 }
 
 $('app').addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || (e.target as Element).closest('.toolbar, #io')) return;
+  if (e.button !== 0 || (e.target as Element).closest('.toolbar, #io, .wire-help, button')) return;
+  if (isWiring() && S.view === 'wiring' && wiringDown(e)) return;
   const t = e.target as Element;
   const cardEl = t.closest('#bin .card[data-card]') as HTMLElement | null;
   const slotEl = t.closest('[data-slot]') as HTMLElement | null;
@@ -577,6 +817,10 @@ $('app').addEventListener('pointerdown', (e) => {
 });
 
 window.addEventListener('pointermove', (e) => {
+  if (wireDrag) {
+    moveWire(e);
+    return;
+  }
   if (!press) return;
   if (!press.started) {
     if (!press.inst || Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5) return;
@@ -618,8 +862,21 @@ function endPress(e: PointerEvent | null, cancelled: boolean) {
   // plain click: tap-to-select, then tap-to-place
   clickAt(p, h);
 }
-window.addEventListener('pointerup', (e) => endPress(e, false));
-window.addEventListener('pointercancel', () => endPress(null, true));
+window.addEventListener('pointerup', (e) => {
+  if (wireDrag) {
+    dropWire(e);
+    return;
+  }
+  endPress(e, false);
+});
+window.addEventListener('pointercancel', () => {
+  if (wireDrag) {
+    wireDrag = null;
+    renderAll();
+    return;
+  }
+  endPress(null, true);
+});
 
 function clickAt(p: Press, h: { slot?: string; bin?: boolean }) {
   if (S.sel) {
@@ -656,7 +913,18 @@ function clickAt(p: Press, h: { slot?: string; bin?: boolean }) {
 }
 
 window.addEventListener('keydown', (e) => {
+  if ((e.key === 'Delete' || e.key === 'Backspace') && isWiring() && S.selWire && !(e.target as Element).closest('input, textarea')) {
+    e.preventDefault();
+    removeSelectedWire();
+    return;
+  }
   if (e.key !== 'Escape') return;
+  if (S.addFrom !== null) {
+    S.addFrom = null;
+    renderAll();
+    say('Add wire cancelled.');
+    return;
+  }
   if (!$('modal').hidden) closeModal();
   else if (S.sel) {
     S.sel = null;
@@ -670,7 +938,33 @@ function hideHint() {
   S.flash = null;
 }
 
+function showWireHint() {
+  const spec = S.level.wiring!;
+  S.hint = Math.min(3, S.hint + 1);
+  const wrong = firstWrongWire(S.wires, spec.refWires);
+  S.flash = null;
+  let text: string;
+  if (!wrong) {
+    text = 'Nothing here disagrees with the reference landing. Press Verify. Any wiring that behaves the same way will pass.';
+  } else if (S.hint === 1) text = S.level.hints[0];
+  else if (S.hint === 2) {
+    text = S.level.hints[1];
+    S.flash = wrong;
+  } else {
+    text = spec.fixHint;
+    S.flash = wrong;
+  }
+  const bar = $('hintbar');
+  bar.hidden = false;
+  bar.innerHTML = `<b>Hint ${S.hint}/3</b>${esc(text)}`;
+  renderPrint();
+}
+
 function showHint() {
+  if (isWiring()) {
+    showWireHint();
+    return;
+  }
   S.hint = Math.min(3, S.hint + 1);
   const L = S.level;
   const fill = fillOf();
@@ -754,7 +1048,7 @@ function showReference() {
 
 function verify() {
   const L = S.level;
-  const r = verifyFill(L, fillOf());
+  const r = L.wiring ? verifyWiring(L, S.wires) : verifyFill(L, fillOf());
   if (r.failure?.kind === 'empty') {
     say(r.failure.text, true);
     openModal(dlg('Not finished', `<p>${esc(r.failure.text)}</p>`, `<button class="btn primary" data-act="close" data-autofocus>OK</button>`, 'bad'));
@@ -802,6 +1096,20 @@ $('btn-reset').addEventListener('click', () => loadLevel(S.idx));
 $('btn-hint').addEventListener('click', showHint);
 $('btn-ref').addEventListener('click', showReference);
 $('btn-verify').addEventListener('click', verify);
+$('view-wire').addEventListener('click', () => {
+  S.view = 'wiring';
+  renderAll();
+});
+$('view-ladder').addEventListener('click', () => {
+  S.view = 'ladder';
+  renderAll();
+});
+$('btn-add-wire').addEventListener('click', () => {
+  S.addFrom = S.addFrom === null ? '' : null;
+  renderBin();
+  say(S.addFrom === null ? 'Add wire cancelled.' : 'Click the first screw, then the second.');
+});
+$('btn-del-wire').addEventListener('click', removeSelectedWire);
 
 // ---------------------------------------------------------------- boot
 {
