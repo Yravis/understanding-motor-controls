@@ -32,11 +32,39 @@ function absTerms(spec: WiringSpec): Map<string, AbsTerm> {
   return m;
 }
 
+const STUB = 18;
+/** Trunks stay this far from a screw center. The geometry test requires 9. */
+const CLEAR = 12;
+
 function stub(t: AbsTerm, len: number): { x: number; y: number } {
   if (t.side === 'n') return { x: t.x, y: t.y - len };
   if (t.side === 's') return { x: t.x, y: t.y + len };
   if (t.side === 'e') return { x: t.x + len, y: t.y };
   return { x: t.x - len, y: t.y };
+}
+
+function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  if (len2 < 1e-6) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function polyDist(px: number, py: number, pts: { x: number; y: number }[]): number {
+  let m = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) m = Math.min(m, segDist(px, py, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y));
+  return m;
+}
+
+function foreignClearance(pts: { x: number; y: number }[], screws: { id: string; x: number; y: number }[], own: Set<string>): number {
+  let m = Infinity;
+  for (const s of screws) {
+    if (own.has(s.id)) continue;
+    m = Math.min(m, polyDist(s.x, s.y, pts));
+  }
+  return m;
 }
 
 function simplify(pts: { x: number; y: number }[]): { x: number; y: number }[] {
@@ -58,80 +86,214 @@ function simplify(pts: { x: number; y: number }[]): { x: number; y: number }[] {
   return out;
 }
 
-/** Orthogonal route. Crossings are not connections; wires meet only at screws. */
-function route(a: AbsTerm, b: AbsTerm, lane: number): { x: number; y: number }[] {
-  const A = stub(a, 14);
-  const B = stub(b, 14);
-  const horiz = (s: Side) => s === 'e' || s === 'w';
-  let pts: { x: number; y: number }[];
-  if (horiz(a.side) && horiz(b.side)) {
-    const x = (A.x + B.x) / 2 + lane;
-    pts = [a, A, { x, y: A.y }, { x, y: B.y }, B, b];
-  } else if (!horiz(a.side) && !horiz(b.side)) {
-    if (Math.abs(a.x - b.x) < 8) pts = [a, b];
-    else {
-      const y = (A.y + B.y) / 2 + lane;
-      pts = [a, A, { x: A.x, y }, { x: B.x, y }, B, b];
-    }
+const horizExit = (s: Side) => s === 'e' || s === 'w';
+
+/** Trunk coordinates that leave a screw column instead of running along it. */
+function trunkValues(a: AbsTerm, b: AbsTerm, along: 'x' | 'y'): number[] {
+  const A = stub(a, STUB);
+  const B = stub(b, STUB);
+  const av = along === 'x' ? A.x : A.y;
+  const bv = along === 'x' ? B.x : B.y;
+  const out: number[] = [];
+  const same = along === 'x' ? horizExit(a.side) && a.side === b.side : !horizExit(a.side) && a.side === b.side;
+  if (same) {
+    const sign = a.side === 'w' || a.side === 'n' ? -1 : 1;
+    const edge = sign < 0 ? Math.min(av, bv) : Math.max(av, bv);
+    for (let i = 0; i < 10; i++) out.push(edge + sign * (8 + i * 14));
   } else {
-    pts = [a, A, { x: horiz(a.side) ? B.x : A.x, y: horiz(a.side) ? A.y : B.y }, B, b];
+    const lo = Math.min(av, bv);
+    const hi = Math.max(av, bv);
+    const span = Math.max(hi - lo, 1);
+    for (let i = 0; i < 8; i++) out.push(lo + ((i + 0.5) * span) / 8);
+    for (let i = 1; i <= 5; i++) {
+      out.push(lo - i * 14);
+      out.push(hi + i * 14);
+    }
   }
-  return simplify(pts.map((p) => ({ x: p.x, y: p.y })));
+  return out;
+}
+
+/** How far the middle of this path stays from wires already drawn (shared screw approaches don't count). */
+function pathSeparation(pts: { x: number; y: number }[], others: { x: number; y: number }[][]): number {
+  if (!others.length || pts.length < 2) return Infinity;
+  const ends = [pts[0], pts[pts.length - 1]];
+  let m = Infinity;
+  let samples = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const ax = pts[i];
+    const bx = pts[i + 1];
+    const steps = Math.max(2, Math.ceil(Math.hypot(bx.x - ax.x, bx.y - ax.y) / 8));
+    for (let s = 0; s <= steps; s++) {
+      const x = ax.x + ((bx.x - ax.x) * s) / steps;
+      const y = ax.y + ((bx.y - ax.y) * s) / steps;
+      if (ends.some((e) => Math.hypot(e.x - x, e.y - y) < STUB + 6)) continue;
+      samples++;
+      for (const o of others) m = Math.min(m, polyDist(x, y, o));
+    }
+  }
+  return samples ? m : Infinity;
+}
+
+function route(
+  a: AbsTerm,
+  b: AbsTerm,
+  lane: number,
+  screws: { id: string; x: number; y: number }[],
+  prior: { x: number; y: number }[][],
+): { x: number; y: number }[] {
+  const own = new Set([a.id, b.id]);
+  const A = stub(a, STUB);
+  const B = stub(b, STUB);
+  const candidates: { x: number; y: number }[][] = [];
+  const consider = (pts: { x: number; y: number }[]) => candidates.push(simplify(pts));
+
+  if (!horizExit(a.side) && !horizExit(b.side) && Math.abs(a.x - b.x) < 2) consider([a, b]);
+  if (horizExit(a.side) && horizExit(b.side)) {
+    for (const x of trunkValues(a, b, 'x')) consider([a, A, { x, y: A.y }, { x, y: B.y }, B, b]);
+  } else if (!horizExit(a.side) && !horizExit(b.side)) {
+    for (const y of trunkValues(a, b, 'y')) consider([a, A, { x: A.x, y }, { x: B.x, y }, B, b]);
+  } else {
+    consider([a, A, { x: horizExit(a.side) ? B.x : A.x, y: horizExit(a.side) ? A.y : B.y }, B, b]);
+    consider([a, A, { x: horizExit(a.side) ? A.x : B.x, y: horizExit(a.side) ? B.y : A.y }, B, b]);
+    for (const d of [20, 36, 52, 70]) {
+      const sy = a.side === 'n' ? -1 : 1;
+      const sx = a.side === 'w' ? -1 : 1;
+      consider([
+        a,
+        A,
+        { x: A.x + (horizExit(a.side) ? sx * d : 0), y: A.y + (horizExit(a.side) ? 0 : sy * d) },
+        { x: B.x, y: A.y + (horizExit(a.side) ? 0 : sy * d) },
+        B,
+        b,
+      ]);
+      consider([a, A, { x: A.x, y: A.y + sy * d }, { x: B.x, y: A.y + sy * d }, B, b]);
+    }
+  }
+
+  const ranked = candidates
+    .map((pts) => ({ pts, c: foreignClearance(pts, screws, own), sep: pathSeparation(pts, prior) }))
+    .filter((r) => r.pts.length >= 2);
+  const ok = ranked.filter((r) => r.c >= CLEAR && r.sep >= 10);
+  const pool = (ok.length ? ok : ranked.filter((r) => r.c >= CLEAR)).slice().sort((p, q) => q.sep - p.sep || q.c - p.c);
+  const usable = pool.length ? pool : ranked;
+  if (!usable.length) return simplify([a, A, B, b]);
+  return usable[Math.min(lane, usable.length - 1)].pts;
+}
+
+/**
+ * Label sits a few px off a segment of its own wire, on the side that is still
+ * closer to that wire than to any other wire or screw. Shared runs are skipped
+ * so the number stays on the conductor it names.
+ */
+function labelOnSegment(
+  pts: { x: number; y: number }[],
+  screws: { x: number; y: number }[],
+  others: { x: number; y: number }[][],
+): { x: number; y: number } {
+  const cands: { x: number; y: number; len: number; clearance: number }[] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p = pts[i];
+    const q = pts[i + 1];
+    const len = Math.hypot(q.x - p.x, q.y - p.y);
+    if (len < 14) continue;
+    const horiz = Math.abs(q.y - p.y) < Math.abs(q.x - p.x);
+    const normals = horiz
+      ? [
+          { x: 0, y: -7 },
+          { x: 0, y: 7 },
+        ]
+      : [
+          { x: 8, y: 0 },
+          { x: -8, y: 0 },
+        ];
+    for (const t of [0.5, 0.32, 0.68]) {
+      const x = p.x + (q.x - p.x) * t;
+      const y = p.y + (q.y - p.y) * t;
+      for (const n of normals) {
+        const lx = x + n.x;
+        const ly = y + n.y;
+        const own = polyDist(lx, ly, pts);
+        const wireD = others.reduce((m, o) => Math.min(m, polyDist(lx, ly, o)), Infinity);
+        const screwD = screws.reduce((m, s) => Math.min(m, Math.hypot(s.x - lx, s.y - ly)), Infinity);
+        const clearance = Math.min(wireD, screwD);
+        if (own <= 12 && own < clearance) cands.push({ x: lx, y: ly, len, clearance });
+      }
+    }
+  }
+  cands.sort((a, b) => b.len - a.len || b.clearance - a.clearance);
+  if (cands.length) return cands[0];
+  const p = pts[0];
+  const q = pts[pts.length - 1];
+  return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 - 7 };
 }
 
 function dOf(pts: { x: number; y: number }[]): string {
   return pts.map((p, i) => `${i ? 'L' : 'M'}${f(p.x)} ${f(p.y)}`).join('');
 }
 
-function labelAt(pts: { x: number; y: number }[]): { x: number; y: number; anchor: 'middle' | 'start' | 'end' } {
-  let best = 0;
-  let bi = 0;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-    if (len > best) {
-      best = len;
-      bi = i;
-    }
-  }
-  const p = pts[bi];
-  const q = pts[bi + 1];
-  const horiz = Math.abs(q.y - p.y) < 0.5;
-  return {
-    x: (p.x + q.x) / 2,
-    y: horiz ? (p.y + q.y) / 2 - 7 : (p.y + q.y) / 2,
-    anchor: horiz ? 'middle' : 'start',
-  };
-}
-
 function esc(t: string): string {
   return t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+}
+
+export interface WireLayout {
+  id: string;
+  num: string;
+  a: string;
+  b: string;
+  pts: { x: number; y: number }[];
+}
+export interface WiringLayout {
+  wires: WireLayout[];
+  labels: { id: string; num: string; x: number; y: number }[];
+  screws: { id: string; x: number; y: number }[];
+}
+
+/** Geometry of one drawing. Tests use this; the SVG is drawn from the same paths. */
+export function wiringLayout(spec: WiringSpec, wires: Wire[]): WiringLayout {
+  const terms = absTerms(spec);
+  const screws = [...terms.values()].map((t) => ({ id: t.id, x: t.x, y: t.y }));
+  const groups = new Map<string, Wire[]>();
+  for (const w of wires) {
+    const a = terms.get(w.a);
+    const b = terms.get(w.b);
+    if (!a || !b) continue;
+    const key =
+      horizExit(a.side) && horizExit(b.side)
+        ? `h${a.side === b.side ? a.side : 'g'}${Math.round((a.y + b.y) / 40)}`
+        : `v${Math.round((a.x + b.x) / 40)}`;
+    const list = groups.get(key) ?? [];
+    list.push(w);
+    groups.set(key, list);
+  }
+  const laneOf = new Map<string, number>();
+  for (const list of groups.values()) list.forEach((w, i) => laneOf.set(w.id, i));
+
+  const laid: WireLayout[] = [];
+  for (const w of wires) {
+    const a = terms.get(w.a);
+    const b = terms.get(w.b);
+    if (!a || !b) continue;
+    const pts = route(a, b, laneOf.get(w.id) ?? 0, screws, laid.map((p) => p.pts));
+    laid.push({ id: w.id, num: w.num, a: w.a, b: w.b, pts });
+  }
+  const labels = laid
+    .filter((w) => w.num !== 'line')
+    .map((w) => {
+      const others = laid.filter((o) => o.id !== w.id).map((o) => o.pts);
+      const at = labelOnSegment(w.pts, screws, others);
+      return { id: w.id, num: w.num, x: at.x, y: at.y };
+    });
+  return { wires: laid, labels, screws };
 }
 
 export function renderWiring(v: WiringView): { svg: string; width: number; height: number } {
   const { spec, sim } = v;
   const terms = absTerms(spec);
   const look = new Map(v.wires.map((w) => [w.id, sim.wireLook(w)]));
-
-  // Lane offsets so parallel runs in one gutter don't pile up.
-  const groups = new Map<string, Wire[]>();
-  for (const w of v.wires) {
-    const a = terms.get(w.a);
-    const b = terms.get(w.b);
-    if (!a || !b) continue;
-    const horiz = (s: Side) => s === 'e' || s === 'w';
-    const key = horiz(a.side) && horiz(b.side) ? `h${Math.round((a.y + b.y) / 80)}` : `v${Math.round((a.x + b.x) / 80)}`;
-    const list = groups.get(key) ?? [];
-    list.push(w);
-    groups.set(key, list);
-  }
-  const laneOf = new Map<string, number>();
-  for (const list of groups.values()) {
-    list.forEach((w, i) => laneOf.set(w.id, (i - (list.length - 1) / 2) * 10));
-  }
+  const layout = wiringLayout(spec, v.wires);
 
   const wires: string[] = [];
   const handles: string[] = [];
-  // Which wire ends share a screw, so the grab points fan out.
   const atTerm = new Map<string, { id: string; end: 'a' | 'b' }[]>();
   for (const w of v.wires) {
     if (w.locked) continue;
@@ -142,65 +304,44 @@ export function renderWiring(v: WiringView): { svg: string; width: number; heigh
     }
   }
 
-  const labelSpots: { x: number; y: number }[] = [];
-  const nudge = (x: number, y: number) => {
-    let xx = x;
-    let yy = y;
-    for (let n = 0; n < 8; n++) {
-      if (!labelSpots.some((p) => Math.abs(p.x - xx) < 22 && Math.abs(p.y - yy) < 14)) break;
-      xx += 18;
-      yy -= 2;
-    }
-    labelSpots.push({ x: xx, y: yy });
-    return { x: xx, y: yy };
-  };
-
-  v.wires.forEach((w) => {
-    const a = terms.get(w.a);
-    const b = terms.get(w.b);
-    if (!a || !b) return;
-    const pts = route(a, b, laneOf.get(w.id) ?? 0);
-    const cls = ['wire', look.get(w.id) === 'live' ? 'live' : '', look.get(w.id) === 'short' ? 'short' : '', w.locked ? 'locked' : '', v.selected === w.id ? 'picked' : '', v.flash === w.id ? 'flash' : '']
+  for (const w of layout.wires) {
+    const cls = ['wire', look.get(w.id) === 'live' ? 'live' : '', look.get(w.id) === 'short' ? 'short' : '', v.wires.find((x) => x.id === w.id)?.locked ? 'locked' : '', v.selected === w.id ? 'picked' : '', v.flash === w.id ? 'flash' : '']
       .filter(Boolean)
       .join(' ');
-    wires.push(`<path d="${dOf(pts)}" class="wirehit" data-wire="${w.id}"/>`);
-    wires.push(`<path d="${dOf(pts)}" class="${cls}" data-wire="${w.id}"/>`);
-    if (w.num !== 'line') {
-      const lab = labelAt(pts);
-      const at = nudge(lab.x, lab.y);
-      const on = look.get(w.id) === 'live';
-      wires.push(
-        `<text x="${f(at.x)}" y="${f(at.y)}" class="wn${on ? ' live' : ''}" text-anchor="${lab.anchor}">${esc(w.num)}</text>`,
+    wires.push(`<path d="${dOf(w.pts)}" class="wirehit" data-wire="${w.id}"/>`);
+    wires.push(`<path d="${dOf(w.pts)}" class="${cls}" data-wire="${w.id}"/>`);
+  }
+  for (const lab of layout.labels) {
+    const on = look.get(lab.id) === 'live';
+    wires.push(`<text x="${f(lab.x)}" y="${f(lab.y)}" class="wn${on ? ' live' : ''}" text-anchor="middle">${esc(lab.num)}</text>`);
+  }
+  for (const w of v.wires) {
+    if (w.locked) continue;
+    for (const end of ['a', 'b'] as const) {
+      const t = terms.get(w[end]);
+      if (!t) continue;
+      const mates = atTerm.get(w[end]) ?? [];
+      const i = mates.findIndex((m) => m.id === w.id && m.end === end);
+      const p = stub(t, STUB + i * 9);
+      handles.push(
+        `<circle class="wend" data-wend="${w.id}" data-end="${end}" cx="${f(p.x)}" cy="${f(p.y)}" r="7"><title>Wire ${esc(w.num)} end. Drag onto a terminal.</title></circle>`,
       );
     }
-    if (!w.locked) {
-      for (const end of ['a', 'b'] as const) {
-        const t = end === 'a' ? a : b;
-        const mates = atTerm.get(w[end]) ?? [];
-        const i = mates.findIndex((m) => m.id === w.id && m.end === end);
-        const spread = (i - (mates.length - 1) / 2) * 12;
-        const p = stub(t, 16);
-        const x = t.side === 'n' || t.side === 's' ? p.x + spread : p.x;
-        const y = t.side === 'e' || t.side === 'w' ? p.y + spread : p.y;
-        handles.push(
-          `<circle class="wend" data-wend="${w.id}" data-end="${end}" cx="${f(x)}" cy="${f(y)}" r="7"><title>Wire ${esc(w.num)} end. Drag onto a terminal.</title></circle>`,
-        );
-      }
-    }
-  });
+  }
 
   const devs = spec.devices.map((d) => deviceSVG(d, sim)).join('');
   const screws = [...terms.values()]
     .map((t) => {
-      // Side-screw names sit inside the device so they don't cover the wire handles.
-      const anchor = t.side === 'e' ? 'end' : t.side === 'w' ? 'start' : 'middle';
-      const lx = t.side === 'e' ? t.x - 9 : t.side === 'w' ? t.x + 9 : t.x;
-      const ly = t.side === 'n' ? t.y - 11 : t.side === 's' ? t.y + 15 : t.y + 4;
+      // Side-screw names sit inside the device. Bottom T labels sit beside the lead, not on it.
+      const anchor = t.side === 'e' || t.side === 's' ? 'end' : t.side === 'w' ? 'start' : 'middle';
+      const lx = t.side === 'e' ? t.x - 9 : t.side === 'w' ? t.x + 9 : t.side === 's' ? t.x - 8 : t.x;
+      const ly = t.side === 'n' ? t.y - 11 : t.side === 's' ? t.y + 4 : t.y + 4;
+      const lab = t.label ? `<text x="${f(lx)}" y="${f(ly)}" class="termlab" text-anchor="${anchor}">${esc(t.label)}</text>` : '';
       return (
         `<g class="screwg" data-term="${t.id}">` +
         `<circle class="termhit" cx="${f(t.x)}" cy="${f(t.y)}" r="12"/>` +
         `<circle class="screw" cx="${f(t.x)}" cy="${f(t.y)}" r="5"/>` +
-        `<text x="${f(lx)}" y="${f(ly)}" class="termlab" text-anchor="${anchor}">${esc(t.label)}</text>` +
+        lab +
         `<title>${esc(t.name)}</title></g>`
       );
     })
@@ -262,7 +403,7 @@ function starterLegend(d: DevGeom, sim: WiringSim): string {
   if (coil?.contact?.type === 'power') {
     const on = sim.outputs[coil.contact.coil];
     parts.push(
-      `<text x="14" y="${f(d.h - 16)}" class="devsub${on ? ' hot' : ''}">Poles ${on ? 'closed' : 'open'} with ${esc(coil.contact.coil)}</text>`,
+      `<text x="14" y="${f(d.h - 16)}" class="devsub${on ? ' hot' : ''}">Poles ${on ? 'closed' : 'open'} (${esc(coil.contact.coil)} ${on ? 'on' : 'off'})</text>`,
     );
   }
   return parts.join('');
@@ -270,8 +411,9 @@ function starterLegend(d: DevGeom, sim: WiringSim): string {
 
 function motorLegend(d: DevGeom): string {
   const cx = d.w / 2;
-  const cy = d.h / 2 + 6;
-  return `<circle cx="${f(cx)}" cy="${f(cy)}" r="16" class="coilfill"/><text x="${f(cx)}" y="${f(cy + 5)}" class="coiltag" text-anchor="middle">M</text>`;
+  const r = d.h > 100 ? 16 : 12;
+  const cy = d.h > 100 ? d.h / 2 + 8 : d.h - r - 8;
+  return `<circle cx="${f(cx)}" cy="${f(cy)}" r="${r}" class="coilfill"/><text x="${f(cx)}" y="${f(cy + 5)}" class="coiltag" text-anchor="middle">M</text>`;
 }
 
 function glyph(d: DevGeom, e: WElement, local: Map<string, TermGeom>, sim: WiringSim): string {

@@ -34,7 +34,9 @@ function station(
   y: number,
   buttons: { dev: string; form: Form; a: string; b: string; y: number }[],
 ): DevGeom {
-  const h = 36 + buttons.length * 78;
+  // Drop the buttons below the title so the plunger does not cross the subtitle.
+  const placed = buttons.map((b) => ({ ...b, y: b.y + 18 }));
+  const h = Math.max(...placed.map((b) => b.y + 36)) + 36;
   return {
     id,
     kind: 'station',
@@ -44,7 +46,7 @@ function station(
     y,
     w: 230,
     h,
-    terms: buttons.flatMap((b) => [
+    terms: placed.flatMap((b) => [
       term(
         `${id}.${b.a}`,
         'a',
@@ -62,7 +64,7 @@ function station(
         b.form === 'NC' ? `${b.dev} NC screw, load side` : `${b.dev} NO other screw`,
       ),
     ]),
-    elements: buttons.map((b) => ({
+    elements: placed.map((b) => ({
       a: `${id}.${b.a}`,
       b: `${id}.${b.b}`,
       contact: { type: 'pb' as const, dev: b.dev, form: b.form },
@@ -81,9 +83,10 @@ function motorAt(x: number, y: number, w: number): DevGeom {
     w,
     h: 70,
     terms: [
-      term('MOT.T1', 'T1', w * 0.2, 0, 'n', 'Motor T1'),
-      term('MOT.T2', 'T2', w * 0.5, 0, 'n', 'Motor T2'),
-      term('MOT.T3', 'T3', w * 0.8, 0, 'n', 'Motor T3'),
+      // The starter already prints T1–T3 on the leads above. A second set here stacked on those.
+      term('MOT.T1', '', w * 0.2, 0, 'n', 'Motor T1'),
+      term('MOT.T2', '', w * 0.5, 0, 'n', 'Motor T2'),
+      term('MOT.T3', '', w * 0.8, 0, 'n', 'Motor T3'),
     ],
     elements: [],
   };
@@ -437,7 +440,7 @@ export const WIRING_LEVELS: LevelDef[] = [
         st('press PB2', { M: false }, 'to drop out when station 1 STOP is pressed'),
       ],
     },
-    takeaway: 'Every STOP is in series. A wire that lands on both sides of a STOP block takes that button out of the circuit.',
+    takeaway: 'A wire on the wrong screw of a STOP block, so wires 2 and 3 share one screw, takes that button out of the circuit.',
     hints: [
       'Station 1 is fine, and both START buttons work. Only station 2 STOP has no effect, which means current has a way around that block.',
       'The conductor numbered 2 should land on one screw of STOP2, and wire 3 should leave from the other screw. Right now wire 2 lands on the wire-3 screw.',
@@ -450,7 +453,7 @@ export const WIRING_LEVELS: LevelDef[] = [
           { dev: 'PB2', form: 'NC', a: 'PB2A', b: 'PB2B', y: 40 },
           { dev: 'PB1', form: 'NO', a: 'PB1A', b: 'PB1B', y: 118 },
         ]),
-        station('S2', 'STATION 2', 16, 280, [
+        station('S2', 'STATION 2', 16, 330, [
           { dev: 'PB4', form: 'NC', a: 'PB4A', b: 'PB4B', y: 40 },
           { dev: 'PB3', form: 'NO', a: 'PB3A', b: 'PB3B', y: 118 },
         ]),
@@ -648,14 +651,15 @@ export const WIRING_LEVELS: LevelDef[] = [
     title: 'Both Contactors Pull In',
     kind: 'practice',
     symptom:
-      'If I press REV while the motor is running forward, both contactors pull in and stay in. The same thing happens if I press FWD while it is running in reverse. I opened the disconnect. The overload did not trip.',
+      "If I press REV while the motor is running forward, there's a loud bang and the breaker trips. Same thing if I press FWD while it's running in reverse. The overload did not trip.",
+    note: "The sim doesn't model the mechanical interlock or the breaker. On a real starter the mechanical interlock would block the second contactor, and a short would trip the breaker.",
     requirements: [
       'FWD starts and seals in F. REV starts and seals in R.',
       'Pressing the other direction while running does nothing. Press STOP first.',
       'F and R are never energized together, even for a moment.',
       'STOP and the overload drop either direction.',
     ],
-    task: 'The electrical interlocks are jumped. F auxiliary 21-22 (NC) must be in series with the R coil, and R auxiliary 21-22 (NC) must be in series with the F coil. Each of those wires is landed on the 21 screw instead of the 22 screw, so the contact is shorted. Move them to 22. The gray motor leads are locked; R already swaps L1 and L3. Leave them.',
+    task: "The electrical interlocks are jumped. F auxiliary 21-22 (NC) must be in series with the R coil, and R auxiliary 21-22 (NC) must be in series with the F coil. Each of those wires is landed on the 21 screw instead of the 22 screw, so the contact is shorted. Move them to 22. The gray motor leads are locked; R's motor leads swap two phases (T1 and T3). Leave them.",
     rungs: [
       {
         pre: [s('stop')],
@@ -686,7 +690,13 @@ export const WIRING_LEVELS: LevelDef[] = [
       steps: [
         st('press PB5', { F: true, R: false }),
         st('release PB5', { F: true, R: false }, 'to stay energized (sealed in)'),
-        st('press PB6', { F: true, R: true }, 'both contactors stay in'),
+        st('press PB6', { F: true, R: true }, 'F and R both energized'),
+        st('release PB6'),
+        st('press PB2', { F: false, R: false }),
+        st('release PB2', { F: false, R: false }),
+        st('press PB6', { R: true, F: false }),
+        st('release PB6', { R: true, F: false }, 'to stay energized (sealed in)'),
+        st('press PB5', { F: true, R: true }, 'F and R both energized'),
       ],
     },
     takeaway: 'Each NC interlock has to be in series with the other coil. A wire from 21 to the coil skips the contact, and both contactors can close.',

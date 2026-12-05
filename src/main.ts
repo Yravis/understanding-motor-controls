@@ -3,7 +3,7 @@ import { CARDS, PB_LABEL, card, specKey } from './engine/cards';
 import { Sim, ioNote } from './engine/sim';
 import { circuitOf, refFill, verifyFill } from './engine/verify';
 import { verifyWiring } from './engine/verifyWiring';
-import { WiringSim, circuitOfWires, cloneWires, firstWrongWire, type Wire } from './engine/wiring';
+import { POWER_TERMINAL_TEXT, WiringSim, circuitOfWires, cloneWires, firstWrongWire, isPowerScrew, type Wire } from './engine/wiring';
 import { isGroup, type Inputs, type OutputId, type SlotFill } from './engine/types';
 import { LEVELS } from './levels/levels';
 import type { LevelDef } from './levels/types';
@@ -334,6 +334,7 @@ function buildWO() {
     h += `<div class="badge practice">PRACTICE</div>`;
     h += `<div class="report">${esc(L.symptom ?? '')}</div>`;
   }
+  if (L.note) h += `<div class="disclosure">${esc(L.note)}</div>`;
   h += `<h3>Requirements</h3><ul>${L.requirements.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>`;
   const wo = $('wo');
   wo.innerHTML = h;
@@ -666,6 +667,10 @@ function wiringDown(e: PointerEvent): boolean {
     if (!term) return false;
     e.preventDefault();
     const id = term.dataset.term!;
+    if (S.level.wiring && isPowerScrew(S.level.wiring, id)) {
+      say(POWER_TERMINAL_TEXT, true);
+      return true;
+    }
     if (S.addFrom === '') {
       S.addFrom = id;
       say(`New wire starts at ${termName(id)}. Click the screw for the other end.`);
@@ -747,6 +752,11 @@ function dropWire(e: PointerEvent) {
     return;
   }
   const to = hit.dataset.term!;
+  if (S.level.wiring && isPowerScrew(S.level.wiring, to)) {
+    renderAll();
+    say(POWER_TERMINAL_TEXT, true);
+    return;
+  }
   const other = drag.end === 'a' ? w.b : w.a;
   if (to === other) {
     renderAll();

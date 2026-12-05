@@ -50,6 +50,8 @@ export interface LevelDef {
   /** observed-behaviour check for practice symptoms (run on the faulted starting circuit) */
   symptomCheck?: TestDef;
   takeaway: string;
+  /** Extra note under the lesson or the operator report (wiring levels). */
+  note?: string;
   /** [vague, closer] — the third hint is generated from the reference card or the wiring fix */
   hints: [string, string];
   /**

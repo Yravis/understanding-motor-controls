@@ -18,7 +18,7 @@ export const STEP_MS = 100;
 
 /** Plain-words line for a control-power dead short (L1 tied to L2 with no coil or lamp). */
 export const SHORT_TEXT =
-  'Dead short: control L1 is connected to control L2 with no coil or lamp in the path. That would blow the control fuse.';
+  'Dead short: control L1 is connected to control L2 with no coil or lamp in the path.';
 
 /** A live circuit: field-device inputs plus relay memory (coil states) and the on-delay timer. */
 export class Sim {

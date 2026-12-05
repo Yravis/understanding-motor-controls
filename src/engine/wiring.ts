@@ -151,6 +151,28 @@ export function terminalsOf(spec: Pick<WiringSpec, 'devices'>): string[] {
   return spec.devices.flatMap((d) => d.terms.map((t) => t.id));
 }
 
+/** Plain words when a control conductor is landed on the motor power circuit. */
+export const POWER_TERMINAL_TEXT = "Control wires don't land on the starter's motor power terminals.";
+
+const POWER_LOCAL = new Set(['L1', 'L2', 'L3', 'T1', 'T2', 'T3']);
+
+/** Starter line/load screws and motor T screws. Locked motor leads may use them; control wires may not. */
+export function isPowerScrew(spec: Pick<WiringSpec, 'devices'>, termId: string): boolean {
+  for (const d of spec.devices) {
+    if (!d.terms.some((t) => t.id === termId)) continue;
+    if (d.kind === 'motor') return true;
+    if (d.kind === 'starter') {
+      const local = termId.startsWith(`${d.id}.`) ? termId.slice(d.id.length + 1) : termId;
+      return POWER_LOCAL.has(local);
+    }
+  }
+  return false;
+}
+
+export function controlOnPowerScrew(spec: Pick<WiringSpec, 'devices'>, wires: Wire[]): boolean {
+  return wires.some((w) => !w.locked && (isPowerScrew(spec, w.a) || isPowerScrew(spec, w.b)));
+}
+
 const isCoil = (o: OutputId): o is CoilId => (COIL_IDS as string[]).includes(o);
 const isLamp = (o: OutputId) => (LIGHT_IDS as string[]).includes(o);
 
@@ -367,6 +389,9 @@ export class WiringSim {
       uf.add(e.b);
       if (!e.contact) continue;
       if (opt.openAux && e.contact.type === 'aux' && e.contact.coil === opt.openAux && e.contact.form === 'NO') continue;
+      // Power poles (L1-T1 and the others) are the motor circuit. They are not
+      // control contacts, and a control wire must not be able to use them as one.
+      if (e.contact.type === 'power') continue;
       if (contactIsClosed(e.contact, this.inputs, coils)) uf.union(e.a, e.b);
     }
     const hotRoot = uf.find(hot);

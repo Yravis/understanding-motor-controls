@@ -245,8 +245,9 @@ svg.print .slot.reject .hit { animation: rej 0.5s ease-out 1; }
 .mini:hover { border-color: var(--accent); }
 .mini.on { background: var(--slate); color: #fff; border-color: var(--slate); }
 svg.print.wiring .devbox { fill: #fff; stroke: var(--ink); stroke-width: 1.6; }
-svg.print.wiring .devtitle { font-family: var(--sans); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; fill: var(--ink); }
-svg.print.wiring .devsub { font-family: var(--sans); font-size: 11px; fill: #667085; }
+svg.print.wiring .devtitle { font-family: var(--sans); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; fill: var(--ink); paint-order: stroke fill; stroke: #fff; stroke-width: 4px; }
+svg.print.wiring .devsub { font-family: var(--sans); font-size: 11px; fill: #667085; paint-order: stroke fill; stroke: #fff; stroke-width: 4px; }
+.disclosure { margin: 8px 0 4px; background: #f4f6f8; border-left: 4px solid #667085; padding: 8px 11px; border-radius: 4px; font-size: 13.5px; }
 svg.print.wiring .devsub.hot { fill: var(--live); font-weight: 700; }
 svg.print.wiring .dev path, svg.print.wiring .pole path { fill: none; stroke: var(--ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 svg.print.wiring .coilfill { fill: #fff; stroke: var(--ink); stroke-width: 2; }

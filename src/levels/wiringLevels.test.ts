@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Sim } from '../engine/sim';
-import { applyMoves, circuitOfWires, firstWrongWire, terminalsOf, WiringSim } from '../engine/wiring';
+import { POWER_TERMINAL_TEXT, applyMoves, circuitOfWires, firstWrongWire, terminalsOf, WiringSim, type Wire } from '../engine/wiring';
 import { circuitOf, parseAction, refFill, stressProbes } from '../engine/verify';
 import { verifyWiring } from '../engine/verifyWiring';
 import { renderDiagram } from '../ui/diagram';
@@ -35,7 +35,7 @@ describe('wiring work orders', () => {
     expect(l.lesson?.length).toBeGreaterThan(0);
     expect(l.watchOut).toBeTruthy();
     for (const w of WIRING) {
-      const all = [w.title, ...(w.lesson ?? []), w.watchOut, w.symptom, w.task, w.takeaway, ...w.requirements, ...w.hints, w.wiring?.fixHint]
+      const all = [w.title, ...(w.lesson ?? []), w.watchOut, w.note, w.symptom, w.task, w.takeaway, ...w.requirements, ...w.hints, w.wiring?.fixHint]
         .filter(Boolean)
         .join(' ');
       expect(all, `WO${w.id}`).not.toMatch(/\bNEC\b|\bNFPA\b|\bIEC\b|\bISO\b|\bUL\s?\d|\bArticle\s*\d|\b\d{3}\.\d+/);
@@ -118,11 +118,37 @@ describe('wiring work orders', () => {
         }
       }
     }
-    const both = new WiringSim(circuitOfWires(levelById(27).wiring!, levelById(27).wiring!.startWires));
-    both.apply(parseAction('press PB5'));
-    both.apply(parseAction('release PB5'));
-    both.apply(parseAction('press PB6'));
-    expect(both.interlockViolation).toBe(true);
-    expect(both.chatter).toBe(false);
+    const spec = levelById(27).wiring!;
+    const run = (first: string, second: string) => {
+      const sim = new WiringSim(circuitOfWires(spec, spec.startWires));
+      sim.apply(parseAction(`press ${first}`));
+      sim.apply(parseAction(`release ${first}`));
+      sim.apply(parseAction(`press ${second}`));
+      expect(sim.outputs.F, `${first} then ${second}`).toBe(true);
+      expect(sim.outputs.R, `${first} then ${second}`).toBe(true);
+      expect(sim.interlockViolation, `${first} then ${second}`).toBe(true);
+      expect(sim.chatter, `${first} then ${second}`).toBe(false);
+    };
+    run('PB5', 'PB6');
+    run('PB6', 'PB5');
+  });
+
+  it('refuses a control wire landed on a motor power screw', () => {
+    const land = (wires: Wire[], from: string, to: string) =>
+      wires.map((w) => (w.locked ? w : w.a === from ? { ...w, a: to } : w.b === from ? { ...w, b: to } : w));
+    const expectPower = (id: number, wires: Wire[]) => {
+      const r = verifyWiring(levelById(id), wires);
+      expect(r.ok, `WO${id}`).toBe(false);
+      expect(r.failure?.text, `WO${id}`).toBe(POWER_TERMINAL_TEXT);
+    };
+    const wo23 = levelById(23).wiring!.refWires;
+    expectPower(23, land(land(wo23, 'M.13', 'M.L1'), 'M.14', 'M.T1'));
+    expectPower(23, land(land(wo23, 'M.13', 'M.L2'), 'M.14', 'M.T2'));
+    expectPower(23, land(land(wo23, 'M.13', 'M.L1'), 'M.14', 'MOT.T1'));
+    const wo24 = levelById(24).wiring!.refWires;
+    expectPower(24, land(land(wo24, 'M.23', 'M.L1'), 'M.24', 'M.T1'));
+    expectPower(24, land(land(wo24, 'M.23', 'M.L3'), 'M.24', 'M.T3'));
+    const wo26 = levelById(26).wiring!.refWires;
+    expectPower(26, land(land(wo26, 'M.13', 'M.L1'), 'M.14', 'M.T1'));
   });
 });
