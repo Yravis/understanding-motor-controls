@@ -35,6 +35,18 @@ function absTerms(spec: WiringSpec): Map<string, AbsTerm> {
 const STUB = 18;
 /** Trunks stay this far from a screw center. The geometry test requires 9. */
 const CLEAR = 12;
+/** Grab-circle radius. Trunks stay this far from the circle's edge, and from a foreign stub. */
+const HANDLE_R = 7;
+const EDGE = 9;
+/** First handle sits this far out; each extra end on the same screw steps out by this much. */
+const HANDLE_BASE = STUB + 8;
+const HANDLE_STEP = 16;
+
+/** How far the outbound stack reaches, plus the required edge clearance. n is the handle count. */
+function stackReach(n: number): number {
+  if (n <= 0) return STUB + EDGE;
+  return HANDLE_BASE + (n - 1) * HANDLE_STEP + HANDLE_R + EDGE;
+}
 
 function stub(t: AbsTerm, len: number): { x: number; y: number } {
   if (t.side === 'n') return { x: t.x, y: t.y - len };
@@ -55,15 +67,6 @@ function segDist(px: number, py: number, ax: number, ay: number, bx: number, by:
 function polyDist(px: number, py: number, pts: { x: number; y: number }[]): number {
   let m = Infinity;
   for (let i = 0; i < pts.length - 1; i++) m = Math.min(m, segDist(px, py, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y));
-  return m;
-}
-
-function foreignClearance(pts: { x: number; y: number }[], screws: { id: string; x: number; y: number }[], own: Set<string>): number {
-  let m = Infinity;
-  for (const s of screws) {
-    if (own.has(s.id)) continue;
-    m = Math.min(m, polyDist(s.x, s.y, pts));
-  }
   return m;
 }
 
@@ -125,27 +128,136 @@ function entersBox(
   return false;
 }
 
-/** Gutters: just outside every device, and the middle of each gap between them. */
-function channels(boxes: Rect[], axis: 'x' | 'y', limit: number): number[] {
+interface HandlePt {
+  term: string;
+  x: number;
+  y: number;
+}
+interface StubSeg {
+  term: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+function orient(ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
+  return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+}
+
+/** Distance between two segments. Crossing or overlapping returns 0. */
+function segSegDist(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): number {
+  const o1 = orient(ax, ay, bx, by, cx, cy);
+  const o2 = orient(ax, ay, bx, by, dx, dy);
+  const o3 = orient(cx, cy, dx, dy, ax, ay);
+  const o4 = orient(cx, cy, dx, dy, bx, by);
+  const proper = ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0));
+  if (proper) return 0;
+  const colinear = Math.abs(o1) < 1e-6 && Math.abs(o2) < 1e-6 && Math.abs(o3) < 1e-6 && Math.abs(o4) < 1e-6;
+  if (colinear) {
+    const horiz = Math.abs(ay - by) <= Math.abs(ax - bx);
+    const a0 = horiz ? Math.min(ax, bx) : Math.min(ay, by);
+    const a1 = horiz ? Math.max(ax, bx) : Math.max(ay, by);
+    const b0 = horiz ? Math.min(cx, dx) : Math.min(cy, dy);
+    const b1 = horiz ? Math.max(cx, dx) : Math.max(cy, dy);
+    if (a0 <= b1 && b0 <= a1) return 0;
+  }
+  return Math.min(segDist(ax, ay, cx, cy, dx, dy), segDist(bx, by, cx, cy, dx, dy), segDist(cx, cy, ax, ay, bx, by), segDist(dx, dy, ax, ay, bx, by));
+}
+
+function polySegDist(pts: { x: number; y: number }[], x1: number, y1: number, x2: number, y2: number): number {
+  let m = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) m = Math.min(m, segSegDist(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, x1, y1, x2, y2));
+  return m;
+}
+
+/**
+ * Horizontal run on a screw's row, close to that screw, when the wire does not land there.
+ * That is what makes a conductor look landed on the wrong terminal.
+ */
+function foreignRowApproach(pts: { x: number; y: number }[], screws: { id: string; x: number; y: number }[], own: Set<string>): boolean {
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p = pts[i];
+    const q = pts[i + 1];
+    if (Math.abs(p.y - q.y) > 1) continue;
+    const y = (p.y + q.y) / 2;
+    const x0 = Math.min(p.x, q.x);
+    const x1 = Math.max(p.x, q.x);
+    for (const s of screws) {
+      if (own.has(s.id)) continue;
+      if (Math.abs(s.y - y) > 12) continue;
+      const xDist = s.x < x0 ? x0 - s.x : s.x > x1 ? s.x - x1 : 0;
+      if (xDist <= 40) return true;
+    }
+  }
+  return false;
+}
+
+function obstacleClearance(
+  pts: { x: number; y: number }[],
+  own: Set<string>,
+  screws: { id: string; x: number; y: number }[],
+  handles: HandlePt[],
+  stubs: StubSeg[],
+): { screw: number; handle: number; stub: number } {
+  let screw = Infinity;
+  let handle = Infinity;
+  let stub = Infinity;
+  for (const s of screws) {
+    if (own.has(s.id)) continue;
+    screw = Math.min(screw, polyDist(s.x, s.y, pts));
+  }
+  for (const h of handles) {
+    if (own.has(h.term)) continue;
+    handle = Math.min(handle, polyDist(h.x, h.y, pts) - HANDLE_R);
+  }
+  for (const s of stubs) {
+    if (own.has(s.term)) continue;
+    stub = Math.min(stub, polySegDist(pts, s.x1, s.y1, s.x2, s.y2));
+  }
+  return { screw, handle, stub };
+}
+
+/** Gutters outside every device, past the longest outbound handle stack on that face. */
+function channels(
+  devices: DevGeom[],
+  wires: Wire[],
+  terms: Map<string, AbsTerm>,
+  axis: 'x' | 'y',
+  limit: number,
+): number[] {
   const cuts = [12, limit - 12];
   const edges = [0, limit];
-  for (const b of boxes) {
-    if (axis === 'x') {
-      cuts.push(b.x - 16, b.x + b.w + 16);
-      edges.push(b.x, b.x + b.w);
-    } else {
-      cuts.push(b.y - 16, b.y + b.h + 16);
-      edges.push(b.y, b.y + b.h);
+  const count = new Map<string, number>();
+  for (const w of wires) {
+    if (w.locked) continue;
+    for (const end of ['a', 'b'] as const) count.set(w[end], (count.get(w[end]) ?? 0) + 1);
+  }
+  for (const d of devices) {
+    const perSide = new Map<Side, number>();
+    for (const t of d.terms) perSide.set(t.side, Math.max(perSide.get(t.side) ?? 0, count.get(t.id) ?? 0));
+    for (const [side, n] of perSide) {
+      const alongX = side === 'w' || side === 'e';
+      if (axis === 'x' ? !alongX : alongX) continue;
+      const reach = stackReach(n);
+      const outward = side === 'w' || side === 'n' ? -1 : 1;
+      const abs = terms.get(d.terms.find((t) => t.side === side)?.id ?? '');
+      const edge = abs ? (axis === 'x' ? abs.x : abs.y) : side === 'w' ? d.x : side === 'e' ? d.x + d.w : side === 'n' ? d.y : d.y + d.h;
+      // Past the stack: STUB + 8 + n*16 leaves a margin beyond the outermost circle.
+      for (const extra of [0, 22, 44, 66]) cuts.push(edge + outward * (reach + extra));
+      edges.push(edge);
     }
+    if (axis === 'x') edges.push(d.x, d.x + d.w);
+    else edges.push(d.y, d.y + d.h);
   }
   edges.sort((p, q) => p - q);
   for (let i = 0; i < edges.length - 1; i++) {
-    if (edges[i + 1] - edges[i] >= 36) cuts.push((edges[i] + edges[i + 1]) / 2);
+    if (edges[i + 1] - edges[i] >= 48) cuts.push((edges[i] + edges[i + 1]) / 2);
   }
   const uniq: number[] = [];
   for (const c of cuts) {
     if (c < 6 || c > limit - 6) continue;
-    if (uniq.some((u) => Math.abs(u - c) < 6)) continue;
+    if (uniq.some((u) => Math.abs(u - c) < 8)) continue;
     uniq.push(c);
   }
   return uniq;
@@ -212,6 +324,11 @@ function route(
   prior: { x: number; y: number }[][],
   boxes: Rect[],
   board: { w: number; h: number },
+  devices: DevGeom[],
+  wires: Wire[],
+  terms: Map<string, AbsTerm>,
+  handles: HandlePt[],
+  stubs: StubSeg[],
 ): { x: number; y: number }[] {
   const own = new Set([a.id, b.id]);
   const A = stub(a, STUB);
@@ -229,8 +346,8 @@ function route(
   if (!horizExit(a.side) && !horizExit(b.side) && Math.abs(a.x - b.x) < 2) consider([a, b]);
   if (horizExit(a.side) && horizExit(b.side) && Math.abs(a.y - b.y) < 2) consider([a, b]);
 
-  const xs = [...trunkValues(a, b, 'x'), ...channels(boxes, 'x', board.w)];
-  const ys = [...trunkValues(a, b, 'y'), ...channels(boxes, 'y', board.h)];
+  const xs = [...trunkValues(a, b, 'x'), ...channels(devices, wires, terms, 'x', board.w)];
+  const ys = [...trunkValues(a, b, 'y'), ...channels(devices, wires, terms, 'y', board.h)];
   if (horizExit(a.side) && horizExit(b.side)) {
     for (const x of xs) consider([a, A, { x, y: A.y }, { x, y: B.y }, B, b]);
     for (const y of ys) consider([a, A, { x: A.x, y }, { x: B.x, y }, B, b]);
@@ -251,20 +368,26 @@ function route(
     return n;
   };
   const ranked = candidates
-    .map((pts) => ({
-      pts,
-      len: length(pts),
-      c: foreignClearance(pts, screws, own),
-      sep: longestClearRun(pts, prior),
-      // A few px of halo, so the stroke does not sit on the device outline.
-      box: entersBox(pts, boxes, landings, 3) ? 1 : 0,
-    }))
+    .map((pts) => {
+      const clear = obstacleClearance(pts, own, screws, handles, stubs);
+      return {
+        pts,
+        len: length(pts),
+        c: clear.screw,
+        handle: clear.handle,
+        stub: clear.stub,
+        sep: longestClearRun(pts, prior),
+        // A few px of halo, so the stroke does not sit on the device outline.
+        box: entersBox(pts, boxes, landings, 3) ? 1 : 0,
+        row: foreignRowApproach(pts, screws, own) ? 1 : 0,
+      };
+    })
     .filter((r) => r.pts.length >= 2);
-  // Stay out of the boxes, clear of other screws, and off wires already drawn.
-  // Among those, take the short paths. A long trip around the panel is a last resort.
-  const clean = ranked.filter((r) => r.box === 0 && r.c >= CLEAR);
+  // Stay out of the boxes, clear of other screws, handles, and stubs, and don't
+  // run along a screw row the wire does not land on. Among those, take the short paths.
+  const clean = ranked.filter((r) => r.box === 0 && r.row === 0 && r.c >= CLEAR && r.handle >= EDGE && r.stub >= EDGE);
   const roomy = clean.filter((r) => r.sep >= 24);
-  const base = (roomy.length ? roomy : clean.length ? clean : ranked.filter((r) => r.box === 0)).slice();
+  const base = (roomy.length ? roomy : clean).slice();
   base.sort((p, q) => p.len - q.len || q.sep - p.sep || q.c - p.c);
   if (!base.length) return simplify([a, A, B, b]);
   const shortest = base[0].len;
@@ -289,12 +412,20 @@ function labelOnSegment(
   others: { x: number; y: number }[][],
   boxes: Rect[],
   glyphs: Rect[],
+  handles: HandlePt[],
+  stubs: StubSeg[],
+  own: Set<string>,
+  prior: Rect[],
   num: string,
 ): { x: number; y: number } {
   const cands: { x: number; y: number; len: number; clearance: number }[] = [];
   const clearOfArt = (lx: number, ly: number) => {
     const r = labelRect(lx, ly, num);
-    return !boxes.some((b) => rectsOverlap(r, b)) && !glyphs.some((g) => rectsOverlap(r, g));
+    if (boxes.some((b) => rectsOverlap(r, b)) || glyphs.some((g) => rectsOverlap(r, g))) return false;
+    if (handles.some((h) => Math.hypot(h.x - lx, h.y - ly) - HANDLE_R < EDGE)) return false;
+    if (stubs.some((s) => !own.has(s.term) && segDist(lx, ly, s.x1, s.y1, s.x2, s.y2) < EDGE)) return false;
+    if (prior.some((p) => Math.hypot(p.x + p.w / 2 - lx, p.y + 11 - ly) < 18)) return false;
+    return true;
   };
   for (let i = 0; i < pts.length - 1; i++) {
     const p = pts[i];
@@ -328,21 +459,36 @@ function labelOnSegment(
   }
   cands.sort((a, b) => b.len - a.len || b.clearance - a.clearance);
   if (cands.length) return cands[0];
-  let bi = 0;
-  let best = 0;
+  // Walk the whole run. Prefer a spot clear of handles, stubs, and labels already placed.
+  let fallback = { x: pts[0].x, y: pts[0].y, score: -Infinity };
   for (let i = 0; i < pts.length - 1; i++) {
-    const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-    if (len > best) {
-      best = len;
-      bi = i;
+    const p = pts[i];
+    const q = pts[i + 1];
+    const len = Math.hypot(q.x - p.x, q.y - p.y);
+    if (len < 8) continue;
+    const horiz = Math.abs(q.y - p.y) < Math.abs(q.x - p.x);
+    const normals = horiz
+      ? [
+          { x: 0, y: -4 },
+          { x: 0, y: 4 },
+        ]
+      : [
+          { x: 4, y: 0 },
+          { x: -4, y: 0 },
+        ];
+    for (const t of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+      const x = p.x + (q.x - p.x) * t;
+      const y = p.y + (q.y - p.y) * t;
+      for (const n of normals) {
+        const lx = x + n.x;
+        const ly = y + n.y;
+        if (clearOfArt(lx, ly)) return { x: lx, y: ly };
+        const nearLabel = prior.reduce((m, prev) => Math.min(m, Math.hypot(prev.x + prev.w / 2 - lx, prev.y + 11 - ly)), Infinity);
+        if (nearLabel > fallback.score) fallback = { x: lx, y: ly, score: nearLabel };
+      }
     }
   }
-  const p = pts[bi];
-  const q = pts[bi + 1];
-  const horiz = Math.abs(q.y - p.y) >= Math.abs(q.x - p.x);
-  const lx = (p.x + q.x) / 2 + (horiz ? 4 : 0);
-  const ly = (p.y + q.y) / 2 + (horiz ? 0 : -4);
-  return clearOfArt(lx, ly) ? { x: lx, y: ly } : { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+  return { x: fallback.x, y: fallback.y };
 }
 
 function dOf(pts: { x: number; y: number }[]): string {
@@ -455,22 +601,51 @@ export function wiringLayout(spec: WiringSpec, wires: Wire[]): WiringLayout {
   const laneOf = new Map<string, number>();
   for (const list of groups.values()) list.forEach((w, i) => laneOf.set(w.id, i));
 
+  const handles = endHandles(wires, terms);
+  const stubs: StubSeg[] = [];
+  const stubSeen = new Set<string>();
+  for (const w of wires) {
+    for (const end of ['a', 'b'] as const) {
+      if (stubSeen.has(w[end])) continue;
+      stubSeen.add(w[end]);
+      const t = terms.get(w[end]);
+      if (!t) continue;
+      const tip = stub(t, STUB);
+      stubs.push({ term: w[end], x1: t.x, y1: t.y, x2: tip.x, y2: tip.y });
+    }
+  }
+
   const laid: WireLayout[] = [];
   for (const w of wires) {
     const a = terms.get(w.a);
     const b = terms.get(w.b);
     if (!a || !b) continue;
-    const pts = route(a, b, laneOf.get(w.id) ?? 0, screws, laid.map((p) => p.pts), boxes, spec.board);
+    const pts = route(
+      a,
+      b,
+      laneOf.get(w.id) ?? 0,
+      screws,
+      laid.map((p) => p.pts),
+      boxes,
+      spec.board,
+      spec.devices,
+      wires,
+      terms,
+      handles,
+      stubs,
+    );
     laid.push({ id: w.id, num: w.num, a: w.a, b: w.b, pts });
   }
+  const labelRects: Rect[] = [];
   const labels = laid
     .filter((w) => w.num !== 'line')
     .map((w) => {
       const others = laid.filter((o) => o.id !== w.id).map((o) => o.pts);
-      const at = labelOnSegment(w.pts, screws, others, boxes, glyphs, w.num);
+      const at = labelOnSegment(w.pts, screws, others, boxes, glyphs, handles, stubs, new Set([w.a, w.b]), labelRects, w.num);
+      labelRects.push(labelRect(at.x, at.y, w.num));
       return { id: w.id, num: w.num, x: at.x, y: at.y };
     });
-  return { wires: laid, labels, screws, handles: endHandles(wires, terms), boxes };
+  return { wires: laid, labels, screws, handles, boxes };
 }
 
 export function renderWiring(v: WiringView): { svg: string; width: number; height: number } {

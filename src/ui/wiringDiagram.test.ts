@@ -22,6 +22,56 @@ function polyDist(px: number, py: number, pts: { x: number; y: number }[]): numb
   return m;
 }
 
+function orient(ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
+  return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+}
+
+function segSegDist(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): number {
+  const o1 = orient(ax, ay, bx, by, cx, cy);
+  const o2 = orient(ax, ay, bx, by, dx, dy);
+  const o3 = orient(cx, cy, dx, dy, ax, ay);
+  const o4 = orient(cx, cy, dx, dy, bx, by);
+  const proper = ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0));
+  if (proper) return 0;
+  const colinear = Math.abs(o1) < 1e-6 && Math.abs(o2) < 1e-6 && Math.abs(o3) < 1e-6 && Math.abs(o4) < 1e-6;
+  if (colinear) {
+    const horiz = Math.abs(ay - by) <= Math.abs(ax - bx);
+    const a0 = horiz ? Math.min(ax, bx) : Math.min(ay, by);
+    const a1 = horiz ? Math.max(ax, bx) : Math.max(ay, by);
+    const b0 = horiz ? Math.min(cx, dx) : Math.min(cy, dy);
+    const b1 = horiz ? Math.max(cx, dx) : Math.max(cy, dy);
+    if (a0 <= b1 && b0 <= a1) return 0;
+  }
+  return Math.min(segDist(ax, ay, cx, cy, dx, dy), segDist(bx, by, cx, cy, dx, dy), segDist(cx, cy, ax, ay, bx, by), segDist(dx, dy, ax, ay, bx, by));
+}
+
+function polySegDist(pts: { x: number; y: number }[], s: { x1: number; y1: number; x2: number; y2: number }): number {
+  let m = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) m = Math.min(m, segSegDist(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, s.x1, s.y1, s.x2, s.y2));
+  return m;
+}
+
+function stubSegments(spec: (typeof WIRING_LEVELS)[number]['wiring'], wires: { a: string; b: string }[]) {
+  const out: { term: string; x1: number; y1: number; x2: number; y2: number }[] = [];
+  const seen = new Set<string>();
+  for (const w of wires) {
+    for (const end of [w.a, w.b]) {
+      if (seen.has(end)) continue;
+      seen.add(end);
+      for (const d of spec!.devices) {
+        const t = d.terms.find((term) => term.id === end);
+        if (!t) continue;
+        const x = d.x + t.x;
+        const y = d.y + t.y;
+        const tip =
+          t.side === 'n' ? { x, y: y - 18 } : t.side === 's' ? { x, y: y + 18 } : t.side === 'e' ? { x: x + 18, y } : { x: x - 18, y };
+        out.push({ term: end, x1: x, y1: y, x2: tip.x, y2: tip.y });
+      }
+    }
+  }
+  return out;
+}
+
 describe('wiring geometry', () => {
   const states = WIRING_LEVELS.flatMap((l) => {
     const spec = l.wiring!;
@@ -118,6 +168,84 @@ describe('wiring geometry', () => {
         const hit = r.x < g.x + g.w && r.x + r.w > g.x && r.y < g.y + g.h && r.y + r.h > g.y;
         expect(hit, `wire ${lab.num} label covers a glyph`).toBe(false);
       }
+    }
+  });
+
+  it.each(states)('WO$id $name: wires stay 9 px clear of foreign handles and stubs', ({ id, name, wires }) => {
+    const spec = WIRING_LEVELS.find((l) => l.id === id)!.wiring!;
+    const layout = wiringLayout(spec, wires);
+    const stubs = stubSegments(spec, wires);
+    let minHandle = Infinity;
+    let minStub = Infinity;
+    let handleWhere = '';
+    let stubWhere = '';
+    for (const w of layout.wires) {
+      const own = new Set([w.a, w.b]);
+      for (const h of layout.handles) {
+        if (own.has(h.term)) continue;
+        const edge = polyDist(h.x, h.y, w.pts) - 7;
+        if (edge < minHandle) {
+          minHandle = edge;
+          handleWhere = `${w.id} vs ${h.term}`;
+        }
+      }
+      for (const s of stubs) {
+        if (own.has(s.term)) continue;
+        const d = polySegDist(w.pts, s);
+        if (d < minStub) {
+          minStub = d;
+          stubWhere = `${w.id} vs ${s.term}`;
+        }
+      }
+    }
+    expect(minHandle, `WO${id} ${name} handle-edge ${minHandle.toFixed(1)} (${handleWhere})`).toBeGreaterThanOrEqual(9);
+    expect(minStub, `WO${id} ${name} stub ${minStub.toFixed(1)} (${stubWhere})`).toBeGreaterThanOrEqual(9);
+  });
+
+  it.each(states)('WO$id $name: a wire does not run along a screw row it does not land on', ({ id, wires }) => {
+    const spec = WIRING_LEVELS.find((l) => l.id === id)!.wiring!;
+    const layout = wiringLayout(spec, wires);
+    for (const w of layout.wires) {
+      const own = new Set([w.a, w.b]);
+      for (let i = 0; i < w.pts.length - 1; i++) {
+        const p = w.pts[i];
+        const q = w.pts[i + 1];
+        if (Math.abs(p.y - q.y) > 1) continue;
+        const y = (p.y + q.y) / 2;
+        const x0 = Math.min(p.x, q.x);
+        const x1 = Math.max(p.x, q.x);
+        for (const s of layout.screws) {
+          if (own.has(s.id)) continue;
+          if (Math.abs(s.y - y) > 12) continue;
+          const xDist = s.x < x0 ? x0 - s.x : s.x > x1 ? s.x - x1 : 0;
+          expect(xDist, `wire ${w.id} (${w.num}) runs at y=${y.toFixed(0)} within ${xDist.toFixed(0)} px of ${s.id}`).toBeGreaterThan(40);
+        }
+      }
+    }
+  });
+
+  it.each(states)('WO$id $name: wire numbers stay off handles, stubs, and each other', ({ id, wires }) => {
+    const spec = WIRING_LEVELS.find((l) => l.id === id)!.wiring!;
+    const layout = wiringLayout(spec, wires);
+    const stubs = stubSegments(spec, wires);
+    const placed: { id: string; x: number; y: number; w: number; h: number }[] = [];
+    for (const lab of layout.labels) {
+      const own = layout.wires.find((w) => w.id === lab.id)!;
+      const ownTerms = new Set([own.a, own.b]);
+      for (const h of layout.handles) {
+        const edge = Math.hypot(h.x - lab.x, h.y - lab.y) - 7;
+        expect(edge, `wire ${lab.num} label is ${edge.toFixed(1)} px from a handle on ${h.term}`).toBeGreaterThanOrEqual(9);
+      }
+      for (const s of stubs) {
+        if (ownTerms.has(s.term)) continue;
+        const d = segDist(lab.x, lab.y, s.x1, s.y1, s.x2, s.y2);
+        expect(d, `wire ${lab.num} label is ${d.toFixed(1)} px from the ${s.term} stub`).toBeGreaterThanOrEqual(9);
+      }
+      for (const p of placed) {
+        const d = Math.hypot(p.x - lab.x, p.y - lab.y);
+        expect(d, `wire ${lab.num} label is ${d.toFixed(1)} px from wire ${p.id}`).toBeGreaterThanOrEqual(18);
+      }
+      placed.push({ id: lab.id, x: lab.x, y: lab.y, w: 0, h: 0 });
     }
   });
 

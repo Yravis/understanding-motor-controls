@@ -763,7 +763,7 @@ export const WIRING_LEVELS: LevelDef[] = [
           kind: 'motor',
           name: 'MOTOR',
           sub: 'T leads',
-          x: 720,
+          x: 744,
           y: 150,
           w: 150,
           h: 360,
