@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyMoves } from '../engine/wiring';
 import { WIRING_LEVELS } from '../levels/wiringLevels';
-import { glyphBoxes, minParallelSeparation, screwLabelBoxes, starterInterior, wiringLayout, type TextBox } from './wiringDiagram';
+import { glyphBoxes, minParallelSeparation, minTeeClearance, screwLabelBoxes, smallestHandleBox, starterInterior, wiringLayout, type TextBox } from './wiringDiagram';
 
 function overlap(a: TextBox, b: TextBox): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
@@ -253,7 +253,39 @@ describe('wiring geometry', () => {
     const spec = WIRING_LEVELS.find((l) => l.id === id)!.wiring!;
     const layout = wiringLayout(spec, wires);
     const sep = minParallelSeparation(layout.wires, layout.screws);
-    expect(sep, `WO${id} ${name} parallel separation ${Number.isFinite(sep) ? sep.toFixed(1) : 'none'} px`).toBeGreaterThanOrEqual(6);
+    expect(sep, `WO${id} ${name} parallel separation ${Number.isFinite(sep) ? sep.toFixed(1) : 'none'} px`).toBeGreaterThanOrEqual(10);
+  });
+
+  it.each(states)('WO$id $name: bends and crossings stay a lane away from other conductors', ({ id, name, wires }) => {
+    const spec = WIRING_LEVELS.find((l) => l.id === id)!.wiring!;
+    const layout = wiringLayout(spec, wires);
+    const gap = minTeeClearance(layout.wires, layout.screws);
+    expect(gap, `WO${id} ${name} tee clearance ${Number.isFinite(gap) ? gap.toFixed(1) : 'none'} px`).toBeGreaterThanOrEqual(10);
+  });
+
+  it.each(states)('WO$id $name: wires do not box in a handle stack', ({ id, name, wires }) => {
+    const spec = WIRING_LEVELS.find((l) => l.id === id)!.wiring!;
+    const layout = wiringLayout(spec, wires);
+    const box = smallestHandleBox(layout.wires, layout.handles);
+    expect(box, `WO${id} ${name} encloses handles in a ${box ? `${box.w.toFixed(0)}x${box.h.toFixed(0)}` : ''} box`).toBeNull();
+  });
+
+  it.each(states)('WO$id $name: wire numbers stay 6 px off other conductors', ({ id, wires }) => {
+    const spec = WIRING_LEVELS.find((l) => l.id === id)!.wiring!;
+    const layout = wiringLayout(spec, wires);
+    for (const lab of layout.labels) {
+      let near = Infinity;
+      let which = '';
+      for (const w of layout.wires) {
+        if (w.id === lab.id) continue;
+        const d = polyDist(lab.x, lab.y, w.pts);
+        if (d < near) {
+          near = d;
+          which = w.id;
+        }
+      }
+      expect(near, `WO${id} wire ${lab.num} is ${near.toFixed(1)} px from ${which}`).toBeGreaterThanOrEqual(6);
+    }
   });
 
   it('aligned screws closer than two stubs are one straight lead', () => {

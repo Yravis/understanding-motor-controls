@@ -289,8 +289,10 @@ function trunkValues(a: AbsTerm, b: AbsTerm, along: 'x' | 'y'): number[] {
 }
 
 /** Centerline separation required between parallel conductors. A right-angle crossing is not parallel. */
-const LANE = 6;
+const LANE = 10;
 const OVERLAP_EXTENT = 8;
+/** Where a shared-screw peel is allowed to touch the other conductor. */
+const PEEL = 10;
 
 interface Run {
   pts: { x: number; y: number }[];
@@ -388,6 +390,142 @@ export function minParallelSeparation(runs: Run[], screws: { id: string; x: numb
   return best;
 }
 
+function sharedScrews(screws: { id: string; x: number; y: number }[], a: string, b: string, other: Run): { x: number; y: number }[] {
+  return screws.filter((s) => (s.id === a || s.id === b) && (s.id === other.a || s.id === other.b));
+}
+
+function inStub(x: number, y: number, screws: { x: number; y: number }[]): boolean {
+  return screws.some((s) => Math.hypot(s.x - x, s.y - y) <= STUB);
+}
+
+/** Proper crossing of two segments, with how far each side extends past the intersection. */
+function crossingClearance(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+): { side: number; x: number; y: number } | null {
+  const rx = bx - ax;
+  const ry = by - ay;
+  const sx = dx - cx;
+  const sy = dy - cy;
+  const den = rx * sy - ry * sx;
+  if (Math.abs(den) < 1e-6) return null;
+  const t = ((cx - ax) * sy - (cy - ay) * sx) / den;
+  const u = ((cx - ax) * ry - (cy - ay) * rx) / den;
+  if (t < -0.02 || t > 1.02 || u < -0.02 || u > 1.02) return null;
+  const lenA = Math.hypot(rx, ry);
+  const lenB = Math.hypot(sx, sy);
+  return {
+    side: Math.min(t * lenA, (1 - t) * lenA, u * lenB, (1 - u) * lenB),
+    x: ax + t * rx,
+    y: ay + t * ry,
+  };
+}
+
+/**
+ * Smallest gap between a bend or a line end and another conductor, and the
+ * shorter side of any right-angle crossing. Points inside a shared-screw stub
+ * do not count: that is where those wires are allowed to meet.
+ */
+export function minTeeClearance(runs: Run[], screws: { id: string; x: number; y: number }[]): number {
+  let best = Infinity;
+  for (let i = 0; i < runs.length; i++) {
+    for (let j = 0; j < runs.length; j++) {
+      if (i === j) continue;
+      const shared = sharedScrews(screws, runs[i].a, runs[i].b, runs[j]);
+      const pi = runs[i].pts;
+      const pj = runs[j].pts;
+      for (let k = 0; k < pi.length; k++) {
+        if (inStub(pi[k].x, pi[k].y, shared)) continue;
+        best = Math.min(best, polyDist(pi[k].x, pi[k].y, pj));
+      }
+      for (let a = 0; a < pi.length - 1; a++) {
+        for (let b = 0; b < pj.length - 1; b++) {
+          const hit = crossingClearance(pi[a].x, pi[a].y, pi[a + 1].x, pi[a + 1].y, pj[b].x, pj[b].y, pj[b + 1].x, pj[b + 1].y);
+          if (!hit || inStub(hit.x, hit.y, shared)) continue;
+          best = Math.min(best, hit.side);
+        }
+      }
+    }
+  }
+  return best;
+}
+
+function teeProblem(pts: { x: number; y: number }[], prior: Run[], screws: { id: string; x: number; y: number }[], a: string, b: string): boolean {
+  if (!prior.length) return false;
+  return minTeeClearance([{ pts, a, b }, ...prior], screws) < LANE;
+}
+
+interface AxisSeg {
+  at: number;
+  lo: number;
+  hi: number;
+}
+
+function axisSegs(runs: { pts: { x: number; y: number }[] }[]): { h: AxisSeg[]; v: AxisSeg[] } {
+  const h: AxisSeg[] = [];
+  const v: AxisSeg[] = [];
+  for (const r of runs) {
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const p = r.pts[i];
+      const q = r.pts[i + 1];
+      if (Math.abs(p.y - q.y) <= 1 && Math.abs(q.x - p.x) >= 8) h.push({ at: (p.y + q.y) / 2, lo: Math.min(p.x, q.x), hi: Math.max(p.x, q.x) });
+      else if (Math.abs(p.x - q.x) <= 1 && Math.abs(q.y - p.y) >= 8) v.push({ at: (p.x + q.x) / 2, lo: Math.min(p.y, q.y), hi: Math.max(p.y, q.y) });
+    }
+  }
+  return { h, v };
+}
+
+function spanCovered(segs: AxisSeg[], at: number, lo: number, hi: number): boolean {
+  const bits = segs
+    .filter((s) => Math.abs(s.at - at) <= 1.5 && s.hi > lo + 1 && s.lo < hi - 1)
+    .map((s) => [Math.max(s.lo, lo), Math.min(s.hi, hi)] as [number, number])
+    .sort((a, b) => a[0] - b[0]);
+  let cursor = lo;
+  for (const [a, b] of bits) {
+    if (a > cursor + 3) return false;
+    cursor = Math.max(cursor, b);
+  }
+  return cursor >= hi - 3;
+}
+
+/** Smallest closed conductor rectangle that has a grab circle inside it. Null when none is under 50 px. */
+export function smallestHandleBox(runs: { pts: { x: number; y: number }[] }[], handles: { x: number; y: number }[]): { w: number; h: number } | null {
+  const { h, v } = axisSegs(runs);
+  let best: { w: number; h: number } | null = null;
+  for (let i = 0; i < h.length; i++) {
+    for (let j = i + 1; j < h.length; j++) {
+      const y0 = Math.min(h[i].at, h[j].at);
+      const y1 = Math.max(h[i].at, h[j].at);
+      const height = y1 - y0;
+      if (height < 8 || height >= 50) continue;
+      for (let a = 0; a < v.length; a++) {
+        for (let b = a + 1; b < v.length; b++) {
+          const x0 = Math.min(v[a].at, v[b].at);
+          const x1 = Math.max(v[a].at, v[b].at);
+          const width = x1 - x0;
+          if (width < 8 || width >= 50) continue;
+          if (!spanCovered(h, y0, x0, x1) || !spanCovered(h, y1, x0, x1)) continue;
+          if (!spanCovered(v, x0, y0, y1) || !spanCovered(v, x1, y0, y1)) continue;
+          const around = handles.some((p) => p.x > x0 + 1 && p.x < x1 - 1 && p.y > y0 + 1 && p.y < y1 - 1);
+          if (!around) continue;
+          if (!best || width * height < best.w * best.h) best = { w: width, h: height };
+        }
+      }
+    }
+  }
+  return best;
+}
+
+function enclosesHandle(pts: { x: number; y: number }[], prior: Run[], handles: HandlePt[]): boolean {
+  return smallestHandleBox([{ pts }, ...prior], handles) !== null;
+}
+
 function overlapsLaid(pts: { x: number; y: number }[], prior: Run[], screws: { id: string; x: number; y: number }[], a: string, b: string): boolean {
   for (const other of prior) {
     const shared = screws.filter((s) => (s.id === a || s.id === b) && (s.id === other.a || s.id === other.b));
@@ -469,15 +607,49 @@ function route(
   const uniq = (ns: number[]) => ns.filter((n, i) => ns.findIndex((m) => Math.abs(m - n) < 4) === i);
   const xs = uniq([...trunkValues(a, b, 'x'), ...channels(devices, wires, terms, 'x', board.w)]);
   const ys = uniq([...trunkValues(a, b, 'y'), ...channels(devices, wires, terms, 'y', board.h)]);
-  const addX = (x: number, oyA: number, oyB: number) =>
-    consider([a, A, { x: A.x, y: A.y + oyA }, { x, y: A.y + oyA }, { x, y: B.y + oyB }, { x: B.x, y: B.y + oyB }, B, b]);
-  const addY = (y: number, oxA: number, oxB: number) =>
-    consider([a, A, { x: A.x + oxA, y: A.y }, { x: A.x + oxA, y }, { x: B.x + oxB, y }, { x: B.x + oxB, y: B.y }, B, b]);
+  const outSign = (side: Side) => (side === 'w' || side === 'n' ? -1 : 1);
+  const addX = (trunk: number, oyA: number, oyB: number) => {
+    const pA = stub(a, PEEL);
+    const pB = stub(b, PEEL);
+    const xA = pA.x + outSign(a.side) * Math.abs(oyA);
+    const xB = pB.x + outSign(b.side) * Math.abs(oyB);
+    consider([
+      a,
+      pA,
+      { x: pA.x, y: pA.y + oyA },
+      { x: xA, y: pA.y + oyA },
+      { x: trunk, y: pA.y + oyA },
+      { x: trunk, y: pB.y + oyB },
+      { x: xB, y: pB.y + oyB },
+      { x: pB.x, y: pB.y + oyB },
+      pB,
+      b,
+    ]);
+  };
+  const addY = (trunk: number, oxA: number, oxB: number) => {
+    const pA = stub(a, PEEL);
+    const pB = stub(b, PEEL);
+    const yA = pA.y + outSign(a.side) * Math.abs(oxA);
+    const yB = pB.y + outSign(b.side) * Math.abs(oxB);
+    consider([
+      a,
+      pA,
+      { x: pA.x + oxA, y: pA.y },
+      { x: pA.x + oxA, y: yA },
+      { x: pA.x + oxA, y: trunk },
+      { x: pB.x + oxB, y: trunk },
+      { x: pB.x + oxB, y: yB },
+      { x: pB.x, y: yB },
+      pB,
+      b,
+    ]);
+  };
   const pairs: [number, number][] = [
     [0, 0],
-    [14, 0], [-14, 0], [0, 14], [0, -14],
-    [14, 14], [-14, -14], [14, -14], [-14, 14],
-    [22, 0], [0, 22], [-22, 0], [0, -22],
+    [12, 0], [-12, 0], [0, 12], [0, -12],
+    [12, 12], [-12, -12], [12, -12], [-12, 12],
+    [24, 0], [0, 24], [-24, 0], [0, -24],
+    [24, 12], [-24, -12],
   ];
   const fan = (values: number[], alongX: boolean, jog: boolean) => {
     for (const v of values) {
@@ -520,6 +692,8 @@ function route(
       if (overlapsLaid(pts, prior, screws, a.id, b.id)) continue;
       if (entersBox(pts, boxes, landings, 3)) continue;
       if (foreignRowApproach(pts, screws, own)) continue;
+      if (teeProblem(pts, prior, screws, a.id, b.id)) continue;
+      if (enclosesHandle(pts, prior, handles)) continue;
       const clear = obstacleClearance(pts, own, screws, handles, stubs);
       if (clear.screw < CLEAR || clear.handle < EDGE || clear.stub < EDGE) continue;
       const len = length(pts);
@@ -593,7 +767,7 @@ function labelOnSegment(
         const wireD = others.reduce((m, o) => Math.min(m, polyDist(lx, ly, o)), Infinity);
         const screwD = screws.reduce((m, s) => Math.min(m, Math.hypot(s.x - lx, s.y - ly)), Infinity);
         const clearance = Math.min(wireD, screwD);
-        if (own <= 12 && own < clearance) cands.push({ x: lx, y: ly, len, clearance });
+        if (own <= 12 && wireD >= 6 && own < clearance) cands.push({ x: lx, y: ly, len, clearance });
       }
     }
   }
@@ -622,7 +796,9 @@ function labelOnSegment(
       for (const n of normals) {
         const lx = x + n.x;
         const ly = y + n.y;
-        if (clearOfArt(lx, ly)) return { x: lx, y: ly };
+        if (!clearOfArt(lx, ly)) continue;
+        const wireD = others.reduce((m, o) => Math.min(m, polyDist(lx, ly, o)), Infinity);
+        if (wireD >= 6) return { x: lx, y: ly };
         const nearLabel = prior.reduce((m, prev) => Math.min(m, Math.hypot(prev.x + prev.w / 2 - lx, prev.y + 11 - ly)), Infinity);
         if (nearLabel > fallback.score) fallback = { x: lx, y: ly, score: nearLabel };
       }
