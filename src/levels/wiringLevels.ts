@@ -331,7 +331,7 @@ export const WIRING_LEVELS: LevelDef[] = [
           sub: 'pilot light',
           color: '#1f9d55',
           x: 16,
-          y: 300,
+          y: 324,
           w: 230,
           h: 110,
           terms: [
@@ -747,7 +747,7 @@ export const WIRING_LEVELS: LevelDef[] = [
           id: 'R',
           coil: 'R',
           name: 'REVERSE R',
-          sub: 'swaps L1 and L3',
+          sub: 'swaps two phases',
           x: 470,
           y: 340,
           w: 200,

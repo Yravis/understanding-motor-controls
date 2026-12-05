@@ -769,7 +769,7 @@ function dropWire(e: PointerEvent) {
     return;
   }
   S.wires = S.wires.map((x) => (x.id === w.id ? { ...x, [drag.end]: to } : x));
-  S.selWire = w.id;
+  S.selWire = null;
   const keep = cloneIn(S.sim.inputs);
   rebuildSim(keep);
   renderAll();
@@ -936,8 +936,9 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (!$('modal').hidden) closeModal();
-  else if (S.sel) {
+  else if (S.sel || S.selWire) {
     S.sel = null;
+    S.selWire = null;
     renderAll();
   }
 });

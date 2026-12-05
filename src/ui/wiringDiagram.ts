@@ -113,25 +113,32 @@ function trunkValues(a: AbsTerm, b: AbsTerm, along: 'x' | 'y'): number[] {
   return out;
 }
 
-/** How far the middle of this path stays from wires already drawn (shared screw approaches don't count). */
-function pathSeparation(pts: { x: number; y: number }[], others: { x: number; y: number }[][]): number {
+/** Longest stretch of this path that is not running along a wire already drawn. A crossing is only one point. */
+function longestClearRun(pts: { x: number; y: number }[], others: { x: number; y: number }[][]): number {
   if (!others.length || pts.length < 2) return Infinity;
   const ends = [pts[0], pts[pts.length - 1]];
-  let m = Infinity;
-  let samples = 0;
+  let best = 0;
+  let run = 0;
+  let prev: { x: number; y: number } | null = null;
+  const near = (x: number, y: number) => others.some((o) => polyDist(x, y, o) < 8);
   for (let i = 0; i < pts.length - 1; i++) {
     const ax = pts[i];
     const bx = pts[i + 1];
-    const steps = Math.max(2, Math.ceil(Math.hypot(bx.x - ax.x, bx.y - ax.y) / 8));
+    const len = Math.hypot(bx.x - ax.x, bx.y - ax.y);
+    const steps = Math.max(1, Math.ceil(len / 4));
     for (let s = 0; s <= steps; s++) {
       const x = ax.x + ((bx.x - ax.x) * s) / steps;
       const y = ax.y + ((bx.y - ax.y) * s) / steps;
-      if (ends.some((e) => Math.hypot(e.x - x, e.y - y) < STUB + 6)) continue;
-      samples++;
-      for (const o of others) m = Math.min(m, polyDist(x, y, o));
+      const atEnd = ends.some((e) => Math.hypot(e.x - x, e.y - y) < STUB);
+      const here = { x, y };
+      if (!atEnd && !near(x, y)) {
+        if (prev) run += Math.hypot(x - prev.x, y - prev.y);
+        best = Math.max(best, run);
+      } else run = 0;
+      prev = here;
     }
   }
-  return samples ? m : Infinity;
+  return best;
 }
 
 function route(
@@ -171,9 +178,9 @@ function route(
   }
 
   const ranked = candidates
-    .map((pts) => ({ pts, c: foreignClearance(pts, screws, own), sep: pathSeparation(pts, prior) }))
+    .map((pts) => ({ pts, c: foreignClearance(pts, screws, own), sep: longestClearRun(pts, prior) }))
     .filter((r) => r.pts.length >= 2);
-  const ok = ranked.filter((r) => r.c >= CLEAR && r.sep >= 10);
+  const ok = ranked.filter((r) => r.c >= CLEAR && r.sep >= 24);
   const pool = (ok.length ? ok : ranked.filter((r) => r.c >= CLEAR)).slice().sort((p, q) => q.sep - p.sep || q.c - p.c);
   const usable = pool.length ? pool : ranked;
   if (!usable.length) return simplify([a, A, B, b]);
@@ -195,16 +202,16 @@ function labelOnSegment(
     const p = pts[i];
     const q = pts[i + 1];
     const len = Math.hypot(q.x - p.x, q.y - p.y);
-    if (len < 14) continue;
+    if (len < 8) continue;
     const horiz = Math.abs(q.y - p.y) < Math.abs(q.x - p.x);
     const normals = horiz
       ? [
-          { x: 0, y: -7 },
-          { x: 0, y: 7 },
+          { x: 0, y: -4 },
+          { x: 0, y: 4 },
         ]
       : [
-          { x: 8, y: 0 },
-          { x: -8, y: 0 },
+          { x: 4, y: 0 },
+          { x: -4, y: 0 },
         ];
     for (const t of [0.5, 0.32, 0.68]) {
       const x = p.x + (q.x - p.x) * t;
@@ -222,9 +229,18 @@ function labelOnSegment(
   }
   cands.sort((a, b) => b.len - a.len || b.clearance - a.clearance);
   if (cands.length) return cands[0];
-  const p = pts[0];
-  const q = pts[pts.length - 1];
-  return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 - 7 };
+  let bi = 0;
+  let best = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const len = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    if (len > best) {
+      best = len;
+      bi = i;
+    }
+  }
+  const p = pts[bi];
+  const q = pts[bi + 1];
+  return { x: (p.x + q.x) / 2 + (Math.abs(q.x - p.x) >= Math.abs(q.y - p.y) ? 0 : 4), y: (p.y + q.y) / 2 + (Math.abs(q.y - p.y) > Math.abs(q.x - p.x) ? 0 : -4) };
 }
 
 function dOf(pts: { x: number; y: number }[]): string {
@@ -322,7 +338,11 @@ export function renderWiring(v: WiringView): { svg: string; width: number; heigh
       if (!t) continue;
       const mates = atTerm.get(w[end]) ?? [];
       const i = mates.findIndex((m) => m.id === w.id && m.end === end);
-      const p = stub(t, STUB + i * 9);
+      const p = stub(t, STUB + 2);
+      // Several ends on one screw: fan them along the device edge so each circle can be grabbed.
+      const spread = (i - (mates.length - 1) / 2) * 16;
+      if (t.side === 'e' || t.side === 'w') p.y += spread;
+      else p.x += spread;
       handles.push(
         `<circle class="wend" data-wend="${w.id}" data-end="${end}" cx="${f(p.x)}" cy="${f(p.y)}" r="7"><title>Wire ${esc(w.num)} end. Drag onto a terminal.</title></circle>`,
       );
@@ -371,39 +391,115 @@ function deviceSVG(d: DevGeom, sim: WiringSim): string {
   return `<g class="dev" transform="translate(${f(d.x)} ${f(d.y)})"><rect class="devbox" width="${f(d.w)}" height="${f(d.h)}" rx="6"/>${title}${sub}${glyphs}</g>`;
 }
 
-/** Coil, auxiliaries, overload, and a note for the power poles — screws stay on the rim. */
+/** Contact symbol origin. The glyph is centered on this x; its tag starts 32 px to the right. */
+const SYM_X = 58;
+
+function elementCenterY(d: DevGeom, e: WElement): number {
+  const ta = d.terms.find((t) => t.id === e.a);
+  const tb = d.terms.find((t) => t.id === e.b);
+  if (!ta || !tb) return 52;
+  return (ta.y + tb.y) / 2;
+}
+
+function contactTag(d: DevGeom, e: WElement): string {
+  const c = e.contact;
+  if (!c) return '';
+  if (c.type === 'ol') return `OL ${c.form === 'NC' ? '95-96' : '97-98'}`;
+  if (c.type !== 'aux') return '';
+  const ta = d.terms.find((t) => t.id === e.a);
+  const tb = d.terms.find((t) => t.id === e.b);
+  return `${c.coil} ${ta && tb ? pairTag(ta, tb, c.form === 'NO' ? '13-14' : '21-22') : ''}`;
+}
+
+export interface TextBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  text: string;
+}
+
+function textBox(x: number, baseline: number, text: string, anchor: 'start' | 'middle' | 'end', charW: number): TextBox {
+  const w = Math.max(6, text.length * charW);
+  const left = anchor === 'start' ? x : anchor === 'end' ? x - w : x - w / 2;
+  return { x: left, y: baseline - 9, w, h: 12, text };
+}
+
+/** Where a screw's printed name sits. Shared by the SVG and the overlap test. */
+export function screwLabelBoxes(devices: DevGeom[]): TextBox[] {
+  const boxes: TextBox[] = [];
+  for (const d of devices) {
+    for (const t of d.terms) {
+      if (!t.label) continue;
+      const ax = d.x + t.x;
+      const ay = d.y + t.y;
+      const anchor = t.side === 'e' || t.side === 's' ? 'end' : t.side === 'w' ? 'start' : 'middle';
+      const lx = t.side === 'e' ? ax - 9 : t.side === 'w' ? ax + 9 : t.side === 's' ? ax - 8 : ax;
+      const ly = t.side === 'n' ? ay - 11 : ay + 4;
+      boxes.push(textBox(lx, ly, t.label, anchor, 6.6));
+    }
+  }
+  return boxes;
+}
+
+export interface AuxMark {
+  a: string;
+  b: string;
+  /** Vertical center, in device coordinates. */
+  y: number;
+}
+
+/** Aux / OL symbol centers and the text drawn inside a starter. Positions do not depend on coil state. */
+export function starterInterior(d: DevGeom): { aux: AuxMark[]; texts: TextBox[] } {
+  const aux: AuxMark[] = [];
+  const texts: TextBox[] = [];
+  const coilEl = d.elements.find((e) => e.load && !String(e.load).startsWith('PL'));
+  const coilY = coilEl ? elementCenterY(d, coilEl) : 52;
+  if (coilEl?.load) texts.push(textBox(d.x + SYM_X, d.y + coilY + 4, String(coilEl.load), 'middle', 8));
+  for (const e of d.elements) {
+    if (e.contact?.type !== 'aux' && e.contact?.type !== 'ol') continue;
+    const y = elementCenterY(d, e);
+    aux.push({ a: e.a, b: e.b, y });
+    const tag = contactTag(d, e);
+    if (tag) texts.push(textBox(d.x + SYM_X + 32, d.y + y + 4, tag, 'start', 6.1));
+  }
+  const power = d.elements.find((e) => e.contact?.type === 'power');
+  if (power?.contact?.type === 'power') {
+    // The longer of the two notes, so both open and closed states stay clear of the labels.
+    const note = `Poles closed (${power.contact.coil} on)`;
+    texts.push(textBox(d.x + SYM_X + 24, d.y + coilY + 4, note, 'start', 6.1));
+  }
+  return { aux, texts };
+}
+
+/** Coil between A1 and A2; each auxiliary and the overload beside their own screws. */
 function starterLegend(d: DevGeom, sim: WiringSim): string {
   const parts: string[] = [];
-  let y = 52;
-  for (const e of d.elements) {
-    if (!e.load || String(e.load).startsWith('PL')) continue;
-    const on = sim.outputs[e.load];
+  const coilEl = d.elements.find((e) => e.load && !String(e.load).startsWith('PL'));
+  if (coilEl?.load) {
+    const y = elementCenterY(d, coilEl);
+    const on = sim.outputs[coilEl.load];
     parts.push(
-      `<g transform="translate(72 ${y})"><circle r="15" class="coilfill${on ? ' on' : ''}"/><text y="5" class="coiltag" text-anchor="middle">${esc(String(e.load))}</text></g>`,
+      `<g transform="translate(${SYM_X} ${f(y)})"><circle r="12" class="coilfill${on ? ' on' : ''}"/><text y="4" class="coiltag" text-anchor="middle">${esc(String(coilEl.load))}</text></g>`,
     );
-    y += 40;
   }
   for (const e of d.elements) {
     if (e.contact?.type !== 'aux' && e.contact?.type !== 'ol') continue;
     const c = e.contact;
+    const y = elementCenterY(d, e);
     const closed = contactIsClosed(c, sim.inputs, sim.coils);
     const form = c.type === 'ol' ? c.form : c.form;
-    const ta = d.terms.find((t) => t.id === e.a);
-    const tb = d.terms.find((t) => t.id === e.b);
-    const tag =
-      c.type === 'ol'
-        ? `OL ${c.form === 'NC' ? '95-96' : '97-98'}`
-        : `${c.coil} ${ta && tb ? pairTag(ta, tb, c.form === 'NO' ? '13-14' : '21-22') : ''}`;
+    const tag = contactTag(d, e);
     parts.push(
-      `<g transform="translate(28 ${y})">${miniContact(form, closed)}<text x="34" y="4" class="devsub">${esc(tag)}</text></g>`,
+      `<g transform="translate(${SYM_X} ${f(y)})" data-aux="${e.a}">${miniContact(form, closed)}<text x="32" y="4" class="devsub">${esc(tag)}</text></g>`,
     );
-    y += 32;
   }
-  const coil = d.elements.find((e) => e.contact?.type === 'power');
-  if (coil?.contact?.type === 'power') {
-    const on = sim.outputs[coil.contact.coil];
+  const power = d.elements.find((e) => e.contact?.type === 'power');
+  if (power?.contact?.type === 'power' && coilEl) {
+    const on = sim.outputs[power.contact.coil];
+    const y = elementCenterY(d, coilEl);
     parts.push(
-      `<text x="14" y="${f(d.h - 16)}" class="devsub${on ? ' hot' : ''}">Poles ${on ? 'closed' : 'open'} (${esc(coil.contact.coil)} ${on ? 'on' : 'off'})</text>`,
+      `<text x="${SYM_X + 24}" y="${f(y + 4)}" class="devsub${on ? ' hot' : ''}">Poles ${on ? 'closed' : 'open'} (${esc(power.contact.coil)} ${on ? 'on' : 'off'})</text>`,
     );
   }
   return parts.join('');
