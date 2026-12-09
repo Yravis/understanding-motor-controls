@@ -45,7 +45,7 @@ export const CHAPTERS: BookChapter[] = [
     label: 'Chapter 3',
     title: 'Reversing Controls',
     units: [
-      { num: 11, title: 'Reversing Controls for Three-Phase Motors', page: 127 },
+      { num: 11, title: 'Reversing Controls for Three-Phase Motors', page: 129 },
       { num: 12, title: 'Reversing Controls with Indicator (Pilot) Lights for Three-Phase Motors', page: 141 },
       { num: 13, title: 'Reversing Controls with Limit Switches for Three-Phase Motors', page: 147 },
       { num: 14, title: 'Reversing Single-Phase Motors', page: 157 },
@@ -102,12 +102,12 @@ export const PLAY: PlayEntry[] = [
   { id: 13, chapter: 'ch2', unit: 7, note: 'Read: Unit 7, 7.1 (p. 81); also 3.4 (p. 26)' },
   { id: 8, chapter: 'ch2', unit: 7, note: 'Read: Unit 7, 7.4 (p. 89)' },
   { id: 7, chapter: 'ch2', unit: 9, note: 'Read: Unit 9, 9.1 (p. 107)' },
-  { id: 9, chapter: 'ch2', unit: 10, note: 'Read: Unit 10, 10.2 (p. 117); also 18.3 (p. 195)' },
-  { id: 16, chapter: 'ch2', unit: 10, note: 'Read: Unit 10, 10.3 (p. 117)' },
+  { id: 9, chapter: 'ch2', unit: 10, note: 'Read: Unit 10, 10.2 (p. 117); also 18.3 (p. 193)' },
+  { id: 16, chapter: 'ch2', unit: 10, note: 'Read: Unit 10, 10.3 (p. 118)' },
   { id: 20, chapter: 'ch2', unit: 10, note: 'Read: Unit 10 (p. 117)' },
   { id: 10, chapter: 'ch2', unit: 'callback', note: 'Read: Chapter 2, Units 4-10 (p. 45)' },
-  { id: 14, chapter: 'ch3', unit: 11, note: 'Read: Unit 11, 11.2 (p. 129), 11.4 (p. 130)' },
-  { id: 15, chapter: 'ch3', unit: 11, note: 'Read: Unit 11 (p. 127)' },
+  { id: 14, chapter: 'ch3', unit: 11, note: 'Read: Unit 11, 11.2 (p. 129), 11.4 (p. 131)' },
+  { id: 15, chapter: 'ch3', unit: 11, note: 'Read: Unit 11 (p. 129)' },
   { id: 17, chapter: 'ch4', unit: 15, note: 'Read: Unit 15, 15.1 (p. 167), 15.2 (p. 170)' },
   { id: 18, chapter: 'ch4', unit: 15, note: 'Read: Unit 15 (p. 167); also 3.14 (p. 35)' },
   // L11 (Emergency Stop) introduces the E-stop used by L22 and L19; see REPORT.md.
@@ -115,7 +115,7 @@ export const PLAY: PlayEntry[] = [
   { id: 22, chapter: 'ch4', unit: 15, note: 'Read: Unit 15 (p. 167)' },
   { id: 19, chapter: 'ch4', unit: 15, note: 'Read: Unit 15 (p. 167)' },
   { id: 21, chapter: 'ch4', unit: 16, note: 'Read: Unit 16, 16.1 (p. 177); also 11.2 (p. 129)' },
-  { id: 12, chapter: 'annexA', unit: 18, note: 'Read: Unit 18, 18.2 (p. 193); also 3.2 (p. 25)' },
+  { id: 12, chapter: 'annexA', unit: 18, note: 'Read: Unit 18, 18.2 (p. 191); also 3.2 (p. 24)' },
 ];
 
 export interface BookSection {
