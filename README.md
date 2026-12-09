@@ -20,9 +20,14 @@ Play it: https://yravis.github.io/understanding-motor-controls/
   reference circuit after every action. Any circuit that behaves correctly passes, even if it isn't
   drawn exactly like the textbook one. Failures are explained in plain words.
 - **Hint** gives three levels: vague, closer (the slot flashes), then the answer.
-- Ten work orders: concept levels teach one idea with a short lesson; practice levels (5, 7, 10)
-  give you a field complaint and no lesson. A level unlocks when the previous one is solved.
-  Progress is stored in your browser (`localStorage`).
+- 22 work orders: concept levels teach one idea with a short lesson; practice levels give you a
+  field complaint and no lesson. The levels are organized by the chapters and units of Mike
+  Holt's *Understanding Basic Motor Controls* (unit titles, section numbers and page numbers only;
+  no book text or figures). Units without levels yet show as "No levels yet". Each work order
+  has a "Read: Unit N, section (p. X)" note pointing to where the topic is in the book. A level
+  unlocks when the previous one in play order is solved. Progress is stored in your browser
+  (`localStorage`); saves from the older by-number order are migrated automatically.
+  The book data and play order live in `src/levels/book.ts`.
 
 ## Run locally
 

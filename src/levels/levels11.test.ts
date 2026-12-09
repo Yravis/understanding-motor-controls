@@ -5,7 +5,7 @@ import { mulberry32 } from '../engine/rng';
 import { Sim } from '../engine/sim';
 import { flattenRungs, type Group, type Rung, type SlotFill } from '../engine/types';
 import { VIOLATION_TEXT, circuitOf, describeActions, parseAction, refFill, startFill, verifyRaw } from '../engine/verify';
-import { LEVELS, levelById } from './levels';
+import { LEVELS, LEVELS_BY_ID, levelById } from './levels';
 import type { LevelDef, TestDef } from './types';
 
 const withFill = (l: LevelDef, over: SlotFill): SlotFill => ({ ...refFill(l), ...over });
@@ -25,9 +25,9 @@ function runSymptom(l: LevelDef, t: TestDef) {
 }
 
 describe('WO11-WO22 structure', () => {
-  const NEW = LEVELS.filter((l) => l.id >= 11);
+  const NEW = LEVELS_BY_ID.filter((l) => l.id >= 11);
   it('adds work orders 11 to 22 after the original ten', () => {
-    expect(LEVELS.map((l) => l.id)).toEqual(Array.from({ length: 22 }, (_, i) => i + 1));
+    expect(LEVELS_BY_ID.map((l) => l.id)).toEqual(Array.from({ length: 22 }, (_, i) => i + 1));
     expect(NEW.filter((l) => l.kind === 'practice').map((l) => l.id)).toEqual([15, 19, 20, 21, 22]);
     expect(NEW.filter((l) => l.kind === 'concept').map((l) => l.id)).toEqual([11, 12, 13, 14, 16, 17, 18]);
   });
