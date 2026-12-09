@@ -3,7 +3,7 @@ import { CARDS, card, specKey } from '../engine/cards';
 import { Sim } from '../engine/sim';
 import { circuitOf, parseAction, refFill, runTest, startFill, verifyRaw } from '../engine/verify';
 import { isGroup, type Rung, type SlotFill } from '../engine/types';
-import { LEVELS, levelById } from './levels';
+import { LEVELS, LEVELS_BY_ID, levelById } from './levels';
 import type { LevelDef, TestDef } from './types';
 
 const withFill = (l: LevelDef, over: SlotFill): SlotFill => ({ ...refFill(l), ...over });
@@ -22,7 +22,7 @@ function runSymptom(l: LevelDef, t: TestDef) {
 
 describe('level structure', () => {
   it('has the 10 hand-authored levels in order', () => {
-    const first = LEVELS.slice(0, 10);
+    const first = LEVELS_BY_ID.slice(0, 10);
     expect(first.map((l) => l.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     expect(first.filter((l) => l.kind === 'practice').map((l) => l.id)).toEqual([5, 7, 10]);
   });

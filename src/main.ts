@@ -4,6 +4,9 @@ import { Sim, ioNote } from './engine/sim';
 import { circuitOf, verifyFill } from './engine/verify';
 import { isGroup, type OutputId, type SlotFill } from './engine/types';
 import { LEVELS } from './levels/levels';
+import { PLAY_IDS, buildSections, playEntry, unitLabel } from './levels/book';
+import { bootPosition, isUnlocked, parseProgress } from './levels/progress';
+import type { Progress } from './levels/progress';
 import type { LevelDef } from './levels/types';
 import { renderDiagram } from './ui/diagram';
 import { cardSVG } from './ui/symbols';
@@ -13,25 +16,9 @@ const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 
 // ---------------------------------------------------------------- progress
 const KEY = 'umc-printfixer';
-interface Saved {
-  v: 1;
-  solved: number[];
-  idx: number;
-}
-function loadSaved(): Saved {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const j = JSON.parse(raw);
-      if (j && j.v === 1 && Array.isArray(j.solved) && typeof j.idx === 'number') return j;
-    }
-  } catch {
-    /* ignore */
-  }
-  return { v: 1, solved: [], idx: 0 };
-}
+let grand: number[] = []; // grandfathered unlocked ids (see progress.ts)
 function save() {
-  const s: Saved = { v: 1, solved: [...S.solved], idx: S.idx };
+  const s: Progress = { v: 2, solved: [...S.solved], levelId: S.level.id, unlocked: grand };
   try {
     localStorage.setItem(KEY, JSON.stringify(s));
   } catch {
@@ -53,7 +40,7 @@ const S = {
   held: new Set<string>(),
 };
 
-const unlocked = (i: number) => i === 0 || S.solved.has(LEVELS[i - 1].id);
+const unlocked = (i: number) => isUnlocked(PLAY_IDS, i, S.solved, new Set(grand));
 
 function fillOf(): SlotFill {
   const f: SlotFill = {};
@@ -78,7 +65,7 @@ function loadLevel(i: number) {
   buildWO();
   buildIO();
   renderAll();
-  say(`Work order ${S.idx + 1}: ${S.level.title}. Drag symbols from the Parts Bin onto the dashed slots.`);
+  say(`Work order ${S.level.id}: ${S.level.title}. Drag symbols from the Parts Bin onto the dashed slots.`);
   save();
 }
 
@@ -224,7 +211,9 @@ function buildWO() {
   const L = S.level;
   const solved = S.solved.has(L.id);
   let h = `<div class="wo-head">Work order #${String(L.id).padStart(4, '0')}</div>`;
+  h += `<div class="wo-where">${esc(unitLabel(L.id))}</div>`;
   h += `<h2>${esc(L.title)} ${solved ? '<span class="solved">✓ SOLVED</span>' : ''}</h2>`;
+  h += `<div class="wo-read">${esc(playEntry(L.id).note)}</div>`;
   if (L.kind === 'concept') {
     h += `<div class="badge new">NEW ON THIS PRINT · ${esc(L.topic ?? '')}</div>`;
     h += (L.lesson ?? []).map((p) => `<p>${esc(p)}</p>`).join('');
@@ -723,23 +712,43 @@ function dlg(title: string, body: string, foot: string, kind = '') {
   return `<div class="dlg-title ${kind}"><span>${esc(title)}</span><button class="dlg-x" data-act="close" aria-label="Close">×</button></div><div class="dlg-body">${body}</div><div class="dlg-foot">${foot}</div>`;
 }
 
+function lvlBtn(id: number) {
+  const i = PLAY_IDS.indexOf(id);
+  const l = LEVELS[i];
+  const e = playEntry(id);
+  const ok = unlocked(i);
+  return `<button class="lvl${i === S.idx ? ' cur' : ''}" data-act="goto" data-i="${i}" ${ok ? '' : 'disabled'}><span class="no">#${l.id}</span><span class="t">${esc(l.title)}</span><span class="k${l.kind === 'practice' ? ' p' : ''}">${l.kind}</span><span class="ck">${S.solved.has(l.id) ? '✓' : ok ? '' : '🔒'}</span><span class="rd">${esc(e.note)}${e.placement ? `<br><i>${esc(e.placement)}</i>` : ''}</span></button>`;
+}
+
 function showLevels() {
-  const body = `<div class="lvl-list" style="grid-template-rows:repeat(${Math.ceil(LEVELS.length / 2)},auto)">${LEVELS.map((l, i) => {
-    const ok = unlocked(i);
-    return `<button class="lvl${i === S.idx ? ' cur' : ''}" data-act="goto" data-i="${i}" ${ok ? '' : 'disabled'}><span class="no">#${l.id}</span><span class="t">${esc(l.title)}</span><span class="k${l.kind === 'practice' ? ' p' : ''}">${l.kind}</span><span class="ck">${S.solved.has(l.id) ? '✓' : ok ? '' : '🔒'}</span></button>`;
-  }).join('')}</div>`;
+  let body = '<div class="lvl-list">';
+  let chap = '';
+  for (const sec of buildSections()) {
+    if (sec.chapter.key !== chap) {
+      chap = sec.chapter.key;
+      body += `<h3 class="lvl-ch">${esc(sec.chapter.label)} · ${esc(sec.chapter.title)}</h3>`;
+    }
+    const empty = !sec.ids.length;
+    const head = sec.callback
+      ? 'Chapter 2 callback'
+      : sec.chapter.key === 'annexB'
+        ? `${sec.unit!.title} (p. ${sec.unit!.page})`
+        : `Unit ${sec.unit!.num} · ${sec.unit!.title}${sec.continued ? ' (continued)' : ''}`;
+    body += `<div class="lvl-unit${empty ? ' empty' : ''}"><h4>${esc(head)}${empty ? '<span class="none">No levels yet</span>' : ''}</h4>${sec.ids.map(lvlBtn).join('')}</div>`;
+  }
+  body += '</div>';
   openModal(dlg('Work Orders', body, `<button class="btn" data-act="close" data-autofocus>Close</button>`), true);
 }
 
-const REF_EXTRA: { minLevel: number; key: string; meaning: string }[] = [
+const REF_EXTRA: { minLevel: number /* level id; compared by play position */; key: string; meaning: string }[] = [
   { minLevel: 7, key: 'PL2_STOPPED', meaning: 'Second pilot light (red). Same symbol as PL1; the tag and label say what it reports.' },
   { minLevel: 21, key: 'PL3_FWD', meaning: 'Pilot light with an amber lens. Same lamp symbol; the tag and label say what it reports.' },
 ];
 
 function showReference() {
   const items: { key: string; meaning: string }[] = [];
-  for (const l of LEVELS.filter((x) => x.id <= S.level.id)) for (const n of l.newSyms ?? []) items.push(n);
-  for (const x of REF_EXTRA) if (S.level.id >= x.minLevel) items.push(x);
+  for (const l of LEVELS.slice(0, S.idx + 1)) for (const n of l.newSyms ?? []) items.push(n);
+  for (const x of REF_EXTRA) if (S.idx >= PLAY_IDS.indexOf(x.minLevel)) items.push(x);
   const body =
     items.length === 0
       ? '<p>Symbols will be listed here as they are introduced.</p>'
@@ -805,9 +814,14 @@ $('btn-verify').addEventListener('click', verify);
 
 // ---------------------------------------------------------------- boot
 {
-  const saved = loadSaved();
-  S.solved = new Set(saved.solved.filter((n) => LEVELS.some((l) => l.id === n)));
-  let i = Math.max(0, Math.min(LEVELS.length - 1, saved.idx));
-  while (i > 0 && !unlocked(i)) i--;
-  loadLevel(i);
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(KEY);
+  } catch {
+    /* ignore */
+  }
+  const saved = parseProgress(raw, [...PLAY_IDS].sort((x, y) => x - y), PLAY_IDS[0]);
+  S.solved = new Set(saved.solved);
+  grand = saved.unlocked;
+  loadLevel(bootPosition(PLAY_IDS, saved));
 }

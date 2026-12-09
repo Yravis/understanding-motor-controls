@@ -1,6 +1,7 @@
 import type { Rung } from '../engine/types';
 import type { LevelDef } from './types';
 import { NEW_LEVELS } from './levels11';
+import { PLAY_IDS } from './book';
 import { REST, empty, lock, olTests, par, plant, s, sealTests, st, test } from './helpers';
 
 // ---------- the shared three-wire motor rung (WO#4 onward) ----------
@@ -584,10 +585,20 @@ const BASE_LEVELS: LevelDef[] = [
   },
 ];
 
-export const LEVELS: LevelDef[] = [...BASE_LEVELS, ...NEW_LEVELS];
+const BY_ID: LevelDef[] = [...BASE_LEVELS, ...NEW_LEVELS];
+
+/** Levels in PLAY order (book order, see book.ts). Array index is NOT the level id. */
+export const LEVELS: LevelDef[] = PLAY_IDS.map((id) => {
+  const l = BY_ID.find((x) => x.id === id);
+  if (!l) throw new Error(`no level ${id}`);
+  return l;
+});
+
+/** Levels in the original id order (1..22). */
+export const LEVELS_BY_ID: LevelDef[] = [...BY_ID].sort((a, b) => a.id - b.id);
 
 export function levelById(id: number): LevelDef {
-  const l = LEVELS.find((x) => x.id === id);
+  const l = BY_ID.find((x) => x.id === id);
   if (!l) throw new Error(`no level ${id}`);
   return l;
 }
