@@ -10,6 +10,7 @@ import type { Progress } from './levels/progress';
 import type { LevelDef } from './levels/types';
 import { renderDiagram } from './ui/diagram';
 import { cardSVG } from './ui/symbols';
+import { initStudy, openStudy } from './study/ui';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -706,7 +707,9 @@ $('modal').addEventListener('click', (e) => {
   else if (a === 'levels') showLevels();
   else if (a === 'goto') loadLevel(Number(act.dataset.i));
   else if (a === 'hint') showHint();
+  else if (a === 'study') openStudy(showLevels);
 });
+initStudy();
 
 function dlg(title: string, body: string, foot: string, kind = '') {
   return `<div class="dlg-title ${kind}"><span>${esc(title)}</span><button class="dlg-x" data-act="close" aria-label="Close">×</button></div><div class="dlg-body">${body}</div><div class="dlg-foot">${foot}</div>`;
@@ -734,10 +737,17 @@ function showLevels() {
       : sec.chapter.key === 'annexB'
         ? `${sec.unit!.title} (p. ${sec.unit!.page})`
         : `Unit ${sec.unit!.num} · ${sec.unit!.title}${sec.continued ? ' (continued)' : ''}`;
-    body += `<div class="lvl-unit${empty ? ' empty' : ''}"><h4>${esc(head)}${empty ? '<span class="none">No levels yet</span>' : ''}</h4>${sec.ids.map(lvlBtn).join('')}</div>`;
+    const study =
+      sec.chapter.key === 'ch1' && sec.unit?.num === 2
+        ? `<button class="study-entry" data-act="study"><b>📚 Study</b><span>Flashcards, quizzes, and a symbol gallery for Unit 2: definitions, abbreviations, and symbols (265 cards)</span></button>`
+        : '';
+    body += `<div class="lvl-unit${empty ? ' empty' : ''}"><h4>${esc(head)}${empty ? '<span class="none">No levels yet</span>' : ''}</h4>${study}${sec.ids.map(lvlBtn).join('')}</div>`;
   }
   body += '</div>';
-  openModal(dlg('Work Orders', body, `<button class="btn" data-act="close" data-autofocus>Close</button>`), true);
+  openModal(
+    dlg('Work Orders', body, `<button class="btn primary" data-act="study">📚 Study</button><button class="btn" data-act="close" data-autofocus>Close</button>`),
+    true,
+  );
 }
 
 const REF_EXTRA: { minLevel: number /* level id; compared by play position */; key: string; meaning: string }[] = [
