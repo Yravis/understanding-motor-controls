@@ -138,7 +138,7 @@ export const SYMBOL_SVG: Record<string, string> = {
     C(50, 40) + C(110, 40) + P('M50 45H110M80 45V22M66 22H94') + C(50, 90) + C(110, 90),
   ),
   'sym-1a-04': svg(160, 120, C(50, 75) + C(110, 75) + P('M50 80H110M80 80V52M58 52A22 18 0 0 1 102 52Z')),
-  'sym-1a-05': svg(160, 130, C(50, 35) + C(110, 35) + P('M50 30H110M80 30V100M72 100H88')),
+  'sym-1a-05': svg(160, 130, C(50, 35) + C(110, 35) + P('M50 30H110M80 30V100')),
   // Pushbuttons, maintained
   'sym-1a-06': svg(
     240,
@@ -163,8 +163,10 @@ export const SYMBOL_SVG: Record<string, string> = {
       P('M85 76V92') +
       D('M85 92V130') +
       D('M70 150L85 130L100 150') +
+      D('M38 124L56 132') +
+      D('M114 132L134 124') +
       P('M170 52V76M158 64H182') +
-      D('M170 86V96M170 106V116'),
+      D('M170 96V132L156 140'),
   ),
   // Illuminated
   'sym-1a-08': svg(
@@ -187,14 +189,15 @@ export const SYMBOL_SVG: Record<string, string> = {
     200,
     C(60, 78) +
       C(120, 78) +
-      arrow(60, 72, 34, 38) +
-      T(24, 34, 'J', 'middle', 'lb') +
-      T(60, 20, 'K', 'middle', 'lb') +
+      P('M60 83H120') +
+      P('M90 83V62') + arrow(90, 62, 66, 40) +
+      T(54, 34, 'J', 'middle', 'lb') +
+      T(112, 44, 'K', 'middle', 'lb') +
       T(90, 102, 'A1', 'middle', 'lb') +
       C(60, 140) +
       C(120, 140) +
       T(90, 164, 'A2', 'middle', 'lb') +
-      table(170, 40, [34, 44, 44], 28, [['', 'A1', 'A2'], ['J', 'I', ''], ['K', '', 'I']]) +
+      table(170, 40, [44, 40, 40], 28, [['', 'J', 'K'], ['A1', 'I', ''], ['A2', '', 'I']]) +
       SELECTOR_NOTE(170, 150),
   ),
   'sym-1a-10': svg(
@@ -202,15 +205,16 @@ export const SYMBOL_SVG: Record<string, string> = {
     210,
     C(60, 90) +
       C(120, 90) +
-      arrow(60, 84, 60, 38) +
-      T(26, 50, 'J', 'middle', 'lb') +
-      T(60, 24, 'K', 'middle', 'lb') +
-      T(94, 50, 'L', 'middle', 'lb') +
+      P('M60 95H120') +
+      arrow(90, 95, 90, 40) +
+      T(66, 54, 'J', 'middle', 'lb') +
+      T(90, 26, 'K', 'middle', 'lb') +
+      T(114, 54, 'L', 'middle', 'lb') +
       T(90, 114, 'A1', 'middle', 'lb') +
       C(60, 150) +
       C(120, 150) +
       T(90, 174, 'A2', 'middle', 'lb') +
-      table(170, 40, [34, 44, 44], 28, [['', 'A1', 'A2'], ['J', 'I', ''], ['K', '', ''], ['L', '', 'I']]) +
+      table(170, 40, [44, 38, 38, 38], 28, [['', 'J', 'K', 'L'], ['A1', 'I', '', ''], ['A2', '', '', 'I']]) +
       SELECTOR_NOTE(170, 176),
   ),
   'sym-1a-11': svg(
@@ -218,9 +222,10 @@ export const SYMBOL_SVG: Record<string, string> = {
     215,
     C(60, 80) +
       C(120, 80) +
-      arrow(58, 74, 32, 40) +
-      T(22, 36, 'A', 'middle', 'lb') +
-      T(126, 36, 'B', 'middle', 'lb') +
+      P('M60 85H120') +
+      P('M90 85V64') + arrow(90, 64, 66, 42) +
+      T(54, 36, 'A', 'middle', 'lb') +
+      T(126, 40, 'B', 'middle', 'lb') +
       T(60, 104, '1', 'middle', 'lb') +
       T(120, 104, '2', 'middle', 'lb') +
       C(60, 150) +
@@ -283,8 +288,8 @@ export const SYMBOL_SVG: Record<string, string> = {
     130,
     P('M10 40H25M125 40H140') +
       humps(25, 40, 2) +
-      P('M65 40H85') +
-      P('M68 52L82 28') +
+      P('M65 40A10 13 0 0 1 85 40') +
+      P('M70 18L80 30M80 18L70 30') +
       humps(85, 40, 2) +
       P('M20 64H130') +
       P('M30 90H45M105 90H120') +
